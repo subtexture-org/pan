@@ -84,6 +84,12 @@ pub struct ModelEndpoint {
     /// record (the graph is the queue). Default true.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// How many requests this stage has out to `url` at once. Default 1: an
+    /// image is sent, its answer saved, then the next is sent, so the
+    /// plainest single-slot server works and a shared server is not flooded.
+    /// Raise it when `url` spreads calls over several servers.
+    #[serde(default = "default_in_flight")]
+    pub in_flight: usize,
     /// `Authorization` header value for `url` (e.g. `Bearer …`), when the
     /// endpoint wants one. Absent =
     /// no header.
@@ -124,6 +130,10 @@ fn default_polygon_verts() -> u32 {
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_in_flight() -> usize {
+    1
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

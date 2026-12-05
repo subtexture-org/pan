@@ -336,14 +336,6 @@ pub async fn run_pass(d: Arc<Daemon>) -> usize {
     done + mark_enrichment_complete_pass(d).await
 }
 
-/// How many requests a stage has out to its address at once: one. An image
-/// is sent, its answer is saved, then the next image is sent. Nothing about
-/// any server is read or configured, and a server needs no queue or spare
-/// slots to serve Pan: the plainest install works. A refused call is tried
-/// again later; a stage rests only when nothing is pending. One since
-/// 2026-11-21 (goodlux): six kept a shared caption server's line full, so
-/// every other caller of that model waited behind Pan's backlog.
-pub const IN_FLIGHT: usize = 1;
 /// How many pending images one pass takes from a store before looking again.
 pub const BATCH: usize = 24;
 pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
@@ -414,10 +406,10 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         .filter(|p| d.holding(&store.entry.id, &p.id, stage).is_none())
         .take(batch)
         .collect();
-    // One request out at a time (IN_FLIGHT); the next image goes when the
+    // At most `in_flight` requests out at once; the next image goes when an
     // answer is back. A refused call is sent again later.
     let n = work.len();
-    let slots = Arc::new(tokio::sync::Semaphore::new(IN_FLIGHT));
+    let slots = Arc::new(tokio::sync::Semaphore::new(ep.in_flight.max(1)));
     let mut set = tokio::task::JoinSet::new();
     for item in work {
         let (d, store, ep, target) = (d.clone(), store.clone(), ep.clone(), target.clone());
