@@ -25,6 +25,12 @@ pub const LONGEST_REST: Duration = Duration::from_secs(300);
 /// Windows measured at a settled limit before the next try at one more.
 const HOLD_WINDOWS: u32 = 2;
 
+/// Trying one fewer leaves a server idle while it is measured, so it is
+/// done only when the rate has fallen to this share of what the settled
+/// limit first gave, or after this many tries at one more have failed.
+const FALLEN: f64 = 0.75;
+const DOWN_EVERY: u32 = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Phase {
     /// Staying at `settled` for this many more windows.
@@ -42,6 +48,10 @@ pub struct Flow {
     /// The limit last shown to be worth having, and its answers per second.
     settled: usize,
     settled_rate: f64,
+    /// The rate `settled` gave when it was last chosen or last confirmed.
+    first_rate: f64,
+    /// Tries at one more that failed since the last try at one fewer.
+    ups_failed: u32,
     phase: Phase,
     /// Requests allowed open now: `settled`, or one either side during a try.
     limit: usize,
@@ -63,6 +73,8 @@ impl Flow {
             adaptive,
             settled: 1,
             settled_rate: 0.0,
+            first_rate: 0.0,
+            ups_failed: 0,
             phase: Phase::Hold(1),
             limit: 1,
             open: 0,
@@ -151,6 +163,8 @@ impl Flow {
         }
         self.settled = self.limit.saturating_sub(1).max(1);
         self.settled_rate = 0.0;
+        self.first_rate = 0.0;
+        self.ups_failed = 0;
         self.phase = Phase::Hold(HOLD_WINDOWS);
         self.set_limit(self.settled, now);
     }
@@ -163,6 +177,9 @@ impl Flow {
         match self.phase {
             Phase::Hold(left) => {
                 self.settled_rate = rate;
+                if self.first_rate == 0.0 {
+                    self.first_rate = rate;
+                }
                 if left > 1 {
                     self.phase = Phase::Hold(left - 1);
                     self.set_limit(self.settled, now);
@@ -177,8 +194,15 @@ impl Flow {
                 if rate > self.settled_rate * (1.0 + 0.5 / s) {
                     self.settled += 1;
                     self.settled_rate = rate;
+                    self.first_rate = rate;
+                    self.ups_failed = 0;
                     self.set_limit(self.settled + 1, now);
-                } else if self.settled > 1 {
+                    return;
+                }
+                self.ups_failed += 1;
+                let fallen = self.settled_rate < self.first_rate * FALLEN;
+                if self.settled > 1 && (fallen || self.ups_failed >= DOWN_EVERY) {
+                    self.ups_failed = 0;
                     self.phase = Phase::Down;
                     self.set_limit(self.settled - 1, now);
                 } else {
@@ -193,6 +217,7 @@ impl Flow {
                 if rate >= self.settled_rate * (1.0 - 0.5 / s) {
                     self.settled -= 1;
                     self.settled_rate = rate;
+                    self.first_rate = rate;
                     if self.settled > 1 {
                         self.set_limit(self.settled - 1, now);
                     } else {
@@ -200,6 +225,9 @@ impl Flow {
                         self.set_limit(self.settled, now);
                     }
                 } else {
+                    // Every request was needed: what it gives now is the
+                    // rate to compare against from here on.
+                    self.first_rate = self.settled_rate;
                     self.phase = Phase::Hold(HOLD_WINDOWS);
                     self.set_limit(self.settled, now);
                 }
@@ -338,6 +366,20 @@ mod tests {
         assert_eq!(sim.f.settled, 3, "three servers are worth three requests");
         sim.run(1, 10, 400);
         assert_eq!(sim.f.settled, 1, "two servers left, and the count followed");
+    }
+
+    #[test]
+    fn a_steady_address_is_seldom_tried_with_one_fewer() {
+        let mut sim = Sim::new(true);
+        sim.run(3, 10, 400);
+        let (mut below, total) = (0, 2000);
+        for _ in 0..total {
+            sim.run(3, 10, 1);
+            if sim.f.limit() < 3 {
+                below += 1;
+            }
+        }
+        assert!(below * 20 < total, "under three for {below} of {total} answers");
     }
 
     #[test]
