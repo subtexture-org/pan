@@ -30,12 +30,13 @@ const HOLD_WINDOWS: u32 = 2;
 /// limit first gave, or after this many tries at one more have failed.
 const FALLEN: f64 = 0.75;
 
-/// The share of the ideal gain a try has to show. On a free server of its
-/// own, each added request adds 1/settled to the rate. Servers that run
-/// several requests at once on one card give far less per request, so only
-/// a quarter of the ideal is asked for; a try that passed by luck is caught
-/// by the try at one fewer that follows every growth.
-const SHARE: f64 = 0.25;
+/// The share of the ideal change a try has to show. On a free server of
+/// its own, each added request adds 1/settled to the rate. A try at more has
+/// to show half of that: requests beyond what the address can serve may be
+/// queued on its slowest server, so keeping one by luck costs throughput.
+/// A try at fewer is kept when it loses less than a quarter of it.
+const UP_SHARE: f64 = 0.5;
+const DOWN_SHARE: f64 = 0.25;
 const DOWN_EVERY: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,10 +223,10 @@ impl Flow {
                 }
             }
             // Each added request on a free server would add 1/settled to
-            // the rate; `SHARE` of that is asked for.
+            // the rate; `UP_SHARE` of that is asked for.
             Phase::Up => {
                 let added = self.step as f64;
-                if rate > self.settled_rate * (1.0 + SHARE * added / s) {
+                if rate > self.settled_rate * (1.0 + UP_SHARE * added / s) {
                     self.settled += self.step;
                     self.settled_rate = rate;
                     self.first_rate = rate;
@@ -271,10 +272,10 @@ impl Flow {
                 }
             }
             // One fewer request costs 1/settled of the rate when every one
-            // had a server. Losing less than `SHARE` of that means one was
+            // had a server. Losing less than `DOWN_SHARE` of that means one was
             // only waiting in a line.
             Phase::Down => {
-                if rate >= self.settled_rate * (1.0 - SHARE / s) {
+                if rate >= self.settled_rate * (1.0 - DOWN_SHARE / s) {
                     self.settled -= 1;
                     self.settled_rate = rate;
                     self.first_rate = rate;
