@@ -89,8 +89,11 @@ impl Flow {
         self.limit
     }
 
+    /// Answers measured before deciding. Answer times differ a great deal
+    /// from one image to the next, so a short window lets a lucky stretch
+    /// pass for a free server.
     fn window(&self) -> usize {
-        (self.limit * 3).max(6)
+        (self.limit * 6).max(6)
     }
 
     /// Close the running stretch of full time, and open a new one if every
