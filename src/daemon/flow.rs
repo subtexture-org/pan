@@ -52,6 +52,16 @@ pub struct Flow {
     first_rate: f64,
     /// Tries at one more that failed since the last try at one fewer.
     ups_failed: u32,
+    /// How many more than `settled` the current try adds.
+    step: usize,
+    /// Climbing: each try that pays doubles the count, and windows are
+    /// short, because a doubling that pays is far outside the noise. True
+    /// from the start and after any try that paid; false once one fails.
+    climbing: bool,
+    /// The count grew since the last try at fewer. A doubling can land
+    /// above what the address can serve, so a climb ends with a try at one
+    /// fewer.
+    grew: bool,
     phase: Phase,
     /// Requests allowed open now: `settled`, or one either side during a try.
     limit: usize,
@@ -75,6 +85,9 @@ impl Flow {
             settled_rate: 0.0,
             first_rate: 0.0,
             ups_failed: 0,
+            step: 1,
+            climbing: true,
+            grew: false,
             phase: Phase::Hold(1),
             limit: 1,
             open: 0,
@@ -93,7 +106,11 @@ impl Flow {
     /// from one image to the next, so a short window lets a lucky stretch
     /// pass for a free server.
     fn window(&self) -> usize {
-        (self.limit * 6).max(6)
+        if self.climbing {
+            (self.limit * 2).max(2)
+        } else {
+            (self.limit * 6).max(6)
+        }
     }
 
     /// Close the running stretch of full time, and open a new one if every
@@ -168,6 +185,8 @@ impl Flow {
         self.settled_rate = 0.0;
         self.first_rate = 0.0;
         self.ups_failed = 0;
+        self.step = 1;
+        self.climbing = false;
         self.phase = Phase::Hold(HOLD_WINDOWS);
         self.set_limit(self.settled, now);
     }
@@ -188,23 +207,39 @@ impl Flow {
                     self.set_limit(self.settled, now);
                 } else {
                     self.phase = Phase::Up;
+                    self.step = 1;
                     self.set_limit(self.settled + 1, now);
                 }
             }
-            // One more request on a free server would add 1/settled to the
-            // rate. Half of that is asked for, so noise does not pass.
+            // Each added request on a free server would add 1/settled to
+            // the rate. Half of that is asked for, so noise does not pass.
             Phase::Up => {
-                if rate > self.settled_rate * (1.0 + 0.5 / s) {
-                    self.settled += 1;
+                let added = self.step as f64;
+                if rate > self.settled_rate * (1.0 + 0.5 * added / s) {
+                    self.settled += self.step;
                     self.settled_rate = rate;
                     self.first_rate = rate;
                     self.ups_failed = 0;
-                    self.set_limit(self.settled + 1, now);
+                    self.grew = true;
+                    self.climbing = true;
+                    self.step = self.settled;
+                    self.set_limit(self.settled + self.step, now);
+                    return;
+                }
+                self.climbing = false;
+                if self.step > 1 {
+                    // The doubling did not pay. The climb's short windows
+                    // were rough, so measure the settled count properly
+                    // before trying one more.
+                    self.step = 1;
+                    self.phase = Phase::Hold(1);
+                    self.set_limit(self.settled, now);
                     return;
                 }
                 self.ups_failed += 1;
                 let fallen = self.settled_rate < self.first_rate * FALLEN;
-                if self.settled > 1 && (fallen || self.ups_failed >= DOWN_EVERY) {
+                let grew = std::mem::take(&mut self.grew);
+                if self.settled > 1 && (fallen || grew || self.ups_failed >= DOWN_EVERY) {
                     self.ups_failed = 0;
                     self.phase = Phase::Down;
                     self.set_limit(self.settled - 1, now);
@@ -383,6 +418,19 @@ mod tests {
             }
         }
         assert!(below * 20 < total, "under three for {below} of {total} answers");
+    }
+
+    #[test]
+    fn seven_servers_are_reached_by_doubling() {
+        let mut sim = Sim::new(true);
+        let start = sim.t;
+        while sim.f.settled < 7 {
+            sim.run(7, 40, 1);
+        }
+        let mins = sim.t.duration_since(start).as_secs() / 60;
+        assert!(mins <= 15, "took {mins} minutes to keep seven open");
+        sim.run(7, 40, 600);
+        assert_eq!(sim.f.settled, 7, "and it ends on seven, not above");
     }
 
     #[test]
