@@ -65,6 +65,8 @@ pub struct Flow {
     /// short, because a doubling that pays is far outside the noise. True
     /// from the start and after any try that paid; false once one fails.
     climbing: bool,
+    /// Single steps that paid in a row since the last one that did not.
+    paid_in_a_row: u32,
     /// The count grew since the last try at fewer. A doubling can land
     /// above what the address can serve, so a climb ends with a try at one
     /// fewer.
@@ -95,6 +97,7 @@ impl Flow {
             step: 1,
             climbing: true,
             grew: false,
+            paid_in_a_row: 0,
             phase: Phase::Hold(1),
             limit: 1,
             open: 0,
@@ -228,12 +231,24 @@ impl Flow {
                     self.first_rate = rate;
                     self.ups_failed = 0;
                     self.grew = true;
-                    self.climbing = true;
-                    self.step = self.settled;
+                    // Double again only during a climb, or once two single
+                    // steps in a row have paid. One single step can pass by
+                    // luck, and requests beyond what the address can serve
+                    // may be queued on its slowest server.
+                    if !self.climbing {
+                        self.paid_in_a_row += 1;
+                    }
+                    if self.climbing || self.paid_in_a_row >= 2 {
+                        self.climbing = true;
+                        self.step = self.settled;
+                    } else {
+                        self.step = 1;
+                    }
                     self.set_limit(self.settled + self.step, now);
                     return;
                 }
                 self.climbing = false;
+                self.paid_in_a_row = 0;
                 if self.step > 1 {
                     // The doubling did not pay. The climb's short windows
                     // were rough, so measure the settled count properly
