@@ -339,8 +339,8 @@ pub async fn run_pass(d: Arc<Daemon>) -> usize {
 /// How many pending images one pass takes from a store before looking again.
 pub const BATCH: usize = 24;
 pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
-/// How long an adaptive stage keeps one store's line topped up before it
-/// lets the line run out and moves to the next store.
+/// How often an adaptive stage topping up one store's line checks whether
+/// another store is waiting for a turn.
 pub const REFILL_FOR: Duration = Duration::from_secs(600);
 
 /// How often a changed vector index is saved to disk. A save rewrites the
@@ -396,7 +396,7 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     // The stage's gate says how many requests may be open; the next image
     // goes when it allows. A refused call is sent again later.
     let mut n = work.len();
-    let started = Instant::now();
+    let mut started = Instant::now();
     let mut stopped = false;
     let gate = crate::locked(&d.gates)
         .entry(stage.to_string())
@@ -440,9 +440,25 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     while let Some(joined) = set.join_next().await {
         // An adaptive stage keeps its line of waiting images topped up, so
         // a free slot never waits for the slowest call of a batch to end.
-        // After `REFILL_FOR` it stops topping up and lets the line run out,
-        // which gives the next store its turn.
-        if ep.adaptive && !stopped && started.elapsed() < REFILL_FOR && set.len() < BATCH / 2 {
+        // Every `REFILL_FOR` it looks at the other stores: if one has work
+        // for this stage it stops topping up and lets the line run out, which
+        // gives that store its turn. Letting the line run out leaves slots
+        // empty while the slowest call ends, so it is done only then.
+        if ep.adaptive && !stopped && started.elapsed() >= REFILL_FOR {
+            let mut waiting = false;
+            for other in d.stores.iter().filter(|o| o.entry.id != store.entry.id) {
+                match next_work(&d, other, stage, &ep, link, &flying, 1).await {
+                    Ok(w) => waiting |= !w.is_empty(),
+                    Err(e) => tracing::error!(store = %other.entry.id, stage, "pending list: {e:#}"),
+                }
+            }
+            if waiting {
+                stopped = true;
+            } else {
+                started = Instant::now();
+            }
+        }
+        if ep.adaptive && !stopped && set.len() < BATCH / 2 {
             match next_work(&d, &store, stage, &ep, link, &flying, BATCH - set.len()).await {
                 Ok(more) => {
                     n += more.len();
