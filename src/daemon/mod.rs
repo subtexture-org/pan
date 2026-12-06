@@ -14,6 +14,7 @@
 pub mod calllog;
 pub mod client;
 pub mod config;
+pub mod flow;
 pub mod http;
 pub mod identity;
 pub mod registry;
@@ -71,6 +72,9 @@ pub struct Daemon {
     /// way, image after image (2026-09-05: 42 failed calls in 90 s against a
     /// dark :1215). One try per stage per hold, then the batch resumes.
     pub stage_hold: Mutex<HashMap<String, Instant>>,
+    /// stage name → how many requests that stage may have open, kept for
+    /// the life of the process so what a stage learned outlasts one pass.
+    pub gates: Mutex<HashMap<String, Arc<flow::Gate>>>,
     /// One JSON line per model call, by day, beside the config; pruned by
     /// `log_keep_days`. Metadata only — see `calllog.rs`.
     pub calls: calllog::CallLog,
@@ -145,6 +149,7 @@ impl Daemon {
             counters: Counters::default(),
             counts_cache: Mutex::new(HashMap::new()),
             stage_hold: Mutex::new(HashMap::new()),
+            gates: Mutex::new(HashMap::new()),
             started: Instant::now(),
         })
     }

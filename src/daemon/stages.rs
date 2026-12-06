@@ -406,26 +406,42 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         .filter(|p| d.holding(&store.entry.id, &p.id, stage).is_none())
         .take(batch)
         .collect();
-    // At most `in_flight` requests out at once; the next image goes when an
-    // answer is back. A refused call is sent again later.
+    // The stage's gate says how many requests may be open; the next image
+    // goes when it allows. A refused call is sent again later.
     let n = work.len();
-    let slots = Arc::new(tokio::sync::Semaphore::new(ep.in_flight.max(1)));
+    let gate = crate::locked(&d.gates)
+        .entry(stage.to_string())
+        .or_insert_with(|| Arc::new(super::flow::Gate::new(ep.adaptive)))
+        .clone();
     let mut set = tokio::task::JoinSet::new();
     for item in work {
         let (d, store, ep, target) = (d.clone(), store.clone(), ep.clone(), target.clone());
-        let slots = slots.clone();
+        let gate = gate.clone();
         set.spawn(async move {
-            let _slot = slots.acquire_owned().await.expect("semaphore never closes");
+            let permit = gate.open().await;
             // The client measures the call into `meter`; the outcome is only
             // known here, after the write — so the log line is written where
             // both meet, below. No model call = nothing measured = no line.
             let meter = Meter::new();
             let result = run_one(&d, &store, stage, &ep, &target, &item, &meter).await;
-            (item, result, meter.take())
+            // The server is up and full. Nothing is wrong with the image:
+            // this slot rests, and the image is asked for on the next pass.
+            let busy = ep.adaptive
+                && matches!(
+                    result.as_ref().err().and_then(|e| e.downcast_ref::<CallError>()),
+                    Some(CallError::Transient(m)) if m.contains(": 503 ") || m.contains(": 429 ")
+                );
+            if busy {
+                tokio::time::sleep(super::flow::BUSY_REST).await;
+                permit.busy();
+            } else {
+                permit.answered();
+            }
+            (item, result, meter.take(), busy)
         });
     }
     while let Some(joined) = set.join_next().await {
-        let (item, result, meta) = match joined {
+        let (item, result, meta, busy) = match joined {
             Ok(x) => x,
             Err(e) => {
                 tracing::error!(stage, "stage task join: {e}");
@@ -454,6 +470,11 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 });
             }
         };
+        if busy {
+            log_call("busy", None);
+            tracing::debug!(store = %store.entry.id, id = %item.id, stage, "server busy; asking again");
+            continue;
+        }
         match result {
             Ok(()) => {
                 d.clear_attempt(&store.entry.id, &item.id, stage);

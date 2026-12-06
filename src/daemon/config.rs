@@ -84,12 +84,11 @@ pub struct ModelEndpoint {
     /// record (the graph is the queue). Default true.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
-    /// How many requests this stage has out to `url` at once. Default 1: an
-    /// image is sent, its answer saved, then the next is sent, so the
-    /// plainest single-slot server works and a shared server is not flooded.
-    /// Raise it when `url` spreads calls over several servers.
-    #[serde(default = "default_in_flight")]
-    pub in_flight: usize,
+    /// Whether pand finds for itself how many requests to keep open at
+    /// `url`, by watching how fast answers come back (`flow.rs`). Off, the
+    /// stage sends one, saves its answer, and sends the next.
+    #[serde(default)]
+    pub adaptive: bool,
     /// `Authorization` header value for `url` (e.g. `Bearer …`), when the
     /// endpoint wants one. Absent =
     /// no header.
@@ -130,10 +129,6 @@ fn default_polygon_verts() -> u32 {
 
 fn default_enabled() -> bool {
     true
-}
-
-fn default_in_flight() -> usize {
-    1
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
