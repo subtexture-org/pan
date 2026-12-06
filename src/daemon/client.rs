@@ -208,6 +208,11 @@ impl ModelClient {
         meter: &Meter,
     ) -> std::result::Result<serde_json::Value, CallError> {
         let status = resp.status();
+        let retry_after_secs = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
         let body = match resp.text().await {
             Ok(b) => b,
             Err(e) => {
@@ -228,6 +233,7 @@ impl ModelClient {
             latency_ms: ms(start),
             request_bytes,
             response_bytes: body.len() as u64,
+            retry_after_secs,
             ..Default::default()
         });
         if status.as_u16() == 422 {

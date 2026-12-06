@@ -424,20 +424,24 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
             // both meet, below. No model call = nothing measured = no line.
             let meter = Meter::new();
             let result = run_one(&d, &store, stage, &ep, &target, &item, &meter).await;
-            // The server is up and full. Nothing is wrong with the image:
-            // this slot rests, and the image is asked for on the next pass.
-            let busy = ep.adaptive
-                && matches!(
-                    result.as_ref().err().and_then(|e| e.downcast_ref::<CallError>()),
-                    Some(CallError::Transient(m)) if m.contains(": 503 ") || m.contains(": 429 ")
-                );
+            // 429 or 503: the server is up and full. Nothing is wrong with
+            // the image. This slot rests for as long as the server asked
+            // (`Retry-After`), and the image is asked for on the next pass.
+            let meta = meter.take();
+            let status = meta.as_ref().and_then(|m| m.status);
+            let busy = ep.adaptive && result.is_err() && matches!(status, Some(429 | 503));
             if busy {
-                tokio::time::sleep(super::flow::BUSY_REST).await;
+                let rest = meta
+                    .as_ref()
+                    .and_then(|m| m.retry_after_secs)
+                    .map(|s| Duration::from_secs(s.min(super::flow::LONGEST_REST.as_secs())))
+                    .unwrap_or(super::flow::BUSY_REST);
+                tokio::time::sleep(rest).await;
                 permit.busy();
             } else {
                 permit.answered();
             }
-            (item, result, meter.take(), busy)
+            (item, result, meta, busy)
         });
     }
     while let Some(joined) = set.join_next().await {

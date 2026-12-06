@@ -48,6 +48,9 @@ pub struct CallMeta {
     pub finish_reason: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    /// The `Retry-After` header in whole seconds, when the server sent one
+    /// (RFC 9110). Servers send it with a 429 or 503 to say when to ask again.
+    pub retry_after_secs: Option<u64>,
 }
 
 /// One call's measurements, handed to the client empty and read back after.

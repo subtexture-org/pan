@@ -16,8 +16,11 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long a slot rests after the server said "busy" before it sends again.
+/// How long a slot rests after the server said "busy" without saying for
+/// how long, before it sends again.
 pub const BUSY_REST: Duration = Duration::from_secs(5);
+/// The longest rest a server's `Retry-After` is allowed to ask for.
+pub const LONGEST_REST: Duration = Duration::from_secs(300);
 
 /// Windows measured at a settled limit before the next try at one more.
 const HOLD_WINDOWS: u32 = 2;
