@@ -339,6 +339,9 @@ pub async fn run_pass(d: Arc<Daemon>) -> usize {
 /// How many pending images one pass takes from a store before looking again.
 pub const BATCH: usize = 24;
 pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
+/// How long an adaptive stage keeps one store's line topped up before it
+/// lets the line run out and moves to the next store.
+pub const REFILL_FOR: Duration = Duration::from_secs(600);
 
 /// How often a changed vector index is saved to disk. A save rewrites the
 /// index's whole file (437 MB for 200,000 faces, 983 MB for 118,000 image
@@ -388,33 +391,19 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     }
     let target = ep.target();
     let link = link_for(stage).ok_or_else(|| anyhow!("unknown stage {stage}"))?;
-    let batch = BATCH;
-    // Ask for more than the batch so items on hold do not starve the ones
-    // behind them; then take the first `batch` that are not holding.
-    let pending: Vec<PendingItem> = {
-        let s = store.clone();
-        let model = ep.label();
-        let since = d.cfg.backfill_since.clone();
-        let gate = gate_for(stage, link, &d.cfg);
-        tokio::task::spawn_blocking(move || {
-            s.pan.pending_for_gated(link, &model, gate, batch * 4, since.as_deref())
-        })
-        .await??
-    };
-    let work: Vec<PendingItem> = pending
-        .into_iter()
-        .filter(|p| d.holding(&store.entry.id, &p.id, stage).is_none())
-        .take(batch)
-        .collect();
+    let mut flying: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let work = next_work(&d, &store, stage, &ep, link, &flying, BATCH).await?;
     // The stage's gate says how many requests may be open; the next image
     // goes when it allows. A refused call is sent again later.
-    let n = work.len();
+    let mut n = work.len();
+    let started = Instant::now();
+    let mut stopped = false;
     let gate = crate::locked(&d.gates)
         .entry(stage.to_string())
         .or_insert_with(|| Arc::new(super::flow::Gate::new(ep.adaptive)))
         .clone();
     let mut set = tokio::task::JoinSet::new();
-    for item in work {
+    let send = |set: &mut tokio::task::JoinSet<_>, item: PendingItem| {
         let (d, store, ep, target) = (d.clone(), store.clone(), ep.clone(), target.clone());
         let gate = gate.clone();
         set.spawn(async move {
@@ -443,8 +432,28 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
             }
             (item, result, meta, busy)
         });
+    };
+    for item in work {
+        flying.insert(item.id.clone());
+        send(&mut set, item);
     }
     while let Some(joined) = set.join_next().await {
+        // An adaptive stage keeps its line of waiting images topped up, so
+        // a free slot never waits for the slowest call of a batch to end.
+        // After `REFILL_FOR` it stops topping up and lets the line run out,
+        // which gives the next store its turn.
+        if ep.adaptive && !stopped && started.elapsed() < REFILL_FOR && set.len() < BATCH / 2 {
+            match next_work(&d, &store, stage, &ep, link, &flying, BATCH - set.len()).await {
+                Ok(more) => {
+                    n += more.len();
+                    for item in more {
+                        flying.insert(item.id.clone());
+                        send(&mut set, item);
+                    }
+                }
+                Err(e) => tracing::error!(store = %store.entry.id, stage, "pending list: {e:#}"),
+            }
+        }
         let (item, result, meta, busy) = match joined {
             Ok(x) => x,
             Err(e) => {
@@ -474,6 +483,7 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 });
             }
         };
+        flying.remove(&item.id);
         if busy {
             log_call("busy", None);
             tracing::debug!(store = %store.entry.id, id = %item.id, stage, "server busy; asking again");
@@ -519,22 +529,56 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 if wrong_model {
                     crate::locked(&d.stage_hold)
                         .insert(stage.to_string(), Instant::now() + QUOTA_HOLD);
+                    stopped = true;
                     set.abort_all();
                 } else if quota {
                     crate::locked(&d.stage_hold)
                         .insert(stage.to_string(), Instant::now() + QUOTA_HOLD);
                     tracing::warn!(stage, url = %target.url, "provider account out of credit — holding the stage for {}s; add credits at the provider", QUOTA_HOLD.as_secs());
+                    stopped = true;
                     set.abort_all();
                 } else if server_down {
                     crate::locked(&d.stage_hold)
                         .insert(stage.to_string(), Instant::now() + SERVER_DOWN_HOLD);
                     tracing::warn!(stage, url = %target.url, "endpoint unreachable — holding it for {}s, waiting", SERVER_DOWN_HOLD.as_secs());
+                    stopped = true;
                     set.abort_all();
                 }
             }
         }
     }
     Ok(n)
+}
+
+/// Up to `want` pending images for one stage of one store, newest first,
+/// leaving out any already sent (`flying`) and any waiting out a failure.
+async fn next_work(
+    d: &Arc<Daemon>,
+    store: &Arc<StoreHandle>,
+    stage: &'static str,
+    ep: &super::config::ModelEndpoint,
+    link: &'static str,
+    flying: &std::collections::HashSet<String>,
+    want: usize,
+) -> Result<Vec<PendingItem>> {
+    // Ask for more than is wanted so images on hold or in flight do not
+    // starve the ones behind them.
+    let pending: Vec<PendingItem> = {
+        let s = store.clone();
+        let model = ep.label();
+        let since = d.cfg.backfill_since.clone();
+        let gate = gate_for(stage, link, &d.cfg);
+        tokio::task::spawn_blocking(move || {
+            s.pan.pending_for_gated(link, &model, gate, BATCH * 4, since.as_deref())
+        })
+        .await??
+    };
+    Ok(pending
+        .into_iter()
+        .filter(|p| !flying.contains(&p.id))
+        .filter(|p| d.holding(&store.entry.id, &p.id, stage).is_none())
+        .take(want)
+        .collect())
 }
 
 async fn run_one(
