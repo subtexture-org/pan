@@ -1,20 +1,19 @@
 # pand — the Pan daemon. One per machine; this file is its whole configuration.
-# Copy to ~/.config/pan/config.yml and edit. Every line below is required
-# unless it says otherwise.
+# Copy to ~/.config/pan/config.yml and edit. pand refuses to start on a key
+# it does not know, so a mistyped line is an error at start and never a
+# setting that is silently ignored.
 
-# Stores. A soul repo keeps its store at <repo>/.pan and its id is the first
-# six characters of the repo's genesis SHA, e.g. 700c5b. A plain directory is
-# its own store and names itself in its pan.yml.
+# Stores. A soul repo keeps its store at <repo>/.pan; list the repo or the
+# .pan folder. A plain directory is its own store.
 stores:
   - ~/.pan
 default: ~/.pan
 
-# Media lives off the system drive: <media_volume>/<id>/pan
-media_volume: /Volumes/f00/_pan
+# Optional. Keeps big media off the system drive: every store's media goes
+# under this folder. Without it each store keeps its media inside itself.
+# media_volume: /path/to/a/large/disk/pan
 
 port: 7401
-batch: 4
-interval_secs: 5
 
 models:
   caption:
@@ -36,30 +35,30 @@ models:
       chat_template_kwargs:
         enable_thinking: false
       max_tokens: 1024
-    concurrency: 2
+    # Optional. pand finds for itself how many requests to keep open at this
+    # address, by watching how fast answers come back, and takes one away
+    # when the address answers 429 or 503. Without it the stage sends one
+    # request, saves the answer, and sends the next.
+    adaptive: true
     enabled: true
   embed:
     url: http://127.0.0.1:1215/percept/embed
     model: qwen3-vl-embedding-2b
-    concurrency: 2
     enabled: true
   pose:
     url: http://127.0.0.1:1215/percept/pose
     model: rtmw-x-l
-    concurrency: 2
     enabled: true
   depth:
     url: http://127.0.0.1:1215/percept/depth
     model: depth-anything-v2-base
-    concurrency: 2
     enabled: true
   # Faces: every face in the image with its box, five landmarks, head pose and
-  # an identity vector (InsightFace buffalo_l on katoptron behind Iris). The
+  # an identity vector (InsightFace buffalo_l). The
   # model name is also the face index's name.
   face:
     url: http://127.0.0.1:1215/percept/face
     model: buffalo-l
-    concurrency: 2
     enabled: true
   segment:
     url: http://127.0.0.1:1215/percept/segment
@@ -74,5 +73,4 @@ models:
     # result are recorded with it.
     min_confidence: 0.4
     polygon_verts: 16
-    concurrency: 2
     enabled: true

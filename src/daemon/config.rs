@@ -524,6 +524,18 @@ mod tests {
         assert_eq!(cfg.port, DEFAULT_PORT);
     }
 
+    /// The example file a new install copies has to start pand as it is.
+    #[test]
+    fn the_shipped_example_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.yml");
+        std::fs::write(&p, include_str!("../../config.example.yml")).unwrap();
+        let cfg = DaemonConfig::load_from(&p).unwrap();
+        assert!(cfg.models["caption"].adaptive);
+        assert!(!cfg.models["embed"].adaptive);
+        assert_eq!(cfg.port, DEFAULT_PORT);
+    }
+
     #[test]
     fn full_file_resolves() {
         let dir = tempfile::tempdir().unwrap();

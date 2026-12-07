@@ -96,14 +96,15 @@ default: ~/projects/creative-studio/.pan
 port: 7401
 models:                                  # External perception model stages (optional)
   embed:
-    url: http://127.0.0.1:1215/see_embed
-    model: qwen3-vl-embedding-2b-8bit
-    caption_model: qwen3.5-9b-mlx-8bit
+    url: http://127.0.0.1:1215/percept/embed
+    model: qwen3-vl-embedding-2b
   pose:
-    url: http://127.0.0.1:1215/see_pose
+    url: http://127.0.0.1:1215/percept/pose
     model: rtmw-x-l
     enabled: false                       # Staged, but inactive until enabled
 ```
+
+`config.example.yml` shows every stage and setting. `pand` refuses to start on a key it does not know.
 
 ---
 
