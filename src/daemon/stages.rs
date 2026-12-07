@@ -400,7 +400,7 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     let mut stopped = false;
     let gate = crate::locked(&d.gates)
         .entry(stage.to_string())
-        .or_insert_with(|| Arc::new(super::flow::Gate::new(ep.adaptive)))
+        .or_insert_with(|| Arc::new(super::flow::Gate::new(stage, ep.adaptive)))
         .clone();
     let mut set = tokio::task::JoinSet::new();
     let send = |set: &mut tokio::task::JoinSet<_>, item: PendingItem| {
@@ -458,8 +458,11 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 started = Instant::now();
             }
         }
-        if ep.adaptive && !stopped && set.len() < BATCH / 2 {
-            match next_work(&d, &store, stage, &ep, link, &flying, BATCH - set.len()).await {
+        // The line is kept at least twice as long as the gate's limit, so
+        // the gate can always be filled and its rate measured.
+        let low = (gate.limit() * 2).max(BATCH / 2);
+        if ep.adaptive && !stopped && set.len() < low {
+            match next_work(&d, &store, stage, &ep, link, &flying, low * 2 - set.len()).await {
                 Ok(more) => {
                     n += more.len();
                     for item in more {
@@ -584,8 +587,9 @@ async fn next_work(
         let model = ep.label();
         let since = d.cfg.backfill_since.clone();
         let gate = gate_for(stage, link, &d.cfg);
+        let ask = BATCH * 4 + flying.len() + want;
         tokio::task::spawn_blocking(move || {
-            s.pan.pending_for_gated(link, &model, gate, BATCH * 4, since.as_deref())
+            s.pan.pending_for_gated(link, &model, gate, ask, since.as_deref())
         })
         .await??
     };

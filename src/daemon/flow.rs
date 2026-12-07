@@ -22,6 +22,11 @@ pub const BUSY_REST: Duration = Duration::from_secs(5);
 /// The longest rest a server's `Retry-After` is allowed to ask for.
 pub const LONGEST_REST: Duration = Duration::from_secs(300);
 
+/// The longest a try at more may run without being measured. A try is
+/// measured only while every allowed request is open; a stage that cannot
+/// fill them all would otherwise stay at the higher limit for good.
+const TRIAL_LONGEST: Duration = Duration::from_secs(1200);
+
 /// Windows measured at a settled limit before the next try at one more.
 const HOLD_WINDOWS: u32 = 2;
 
@@ -85,6 +90,8 @@ pub struct Flow {
     /// server.
     full_time: Duration,
     full_since: Option<Instant>,
+    /// When the limit was last set.
+    limit_since: Option<Instant>,
 }
 
 impl Flow {
@@ -106,6 +113,7 @@ impl Flow {
             counted: 0,
             full_time: Duration::ZERO,
             full_since: None,
+            limit_since: None,
         }
     }
 
@@ -141,6 +149,7 @@ impl Flow {
         self.counted = 0;
         self.full_time = Duration::ZERO;
         self.full_since = None;
+        self.limit_since = Some(now);
         self.mark(now);
     }
 
@@ -159,7 +168,21 @@ impl Flow {
         self.mark(now);
         self.open = self.open.saturating_sub(1);
         self.mark(now);
-        if !self.adaptive || !was_full {
+        if !self.adaptive {
+            return;
+        }
+        // A try at more that has run this long unmeasured has not paid.
+        let overdue = self
+            .limit_since
+            .is_some_and(|t| now.saturating_duration_since(t) > TRIAL_LONGEST);
+        if self.phase == Phase::Up && overdue {
+            self.counted = 0;
+            self.full_time = Duration::ZERO;
+            self.full_since = None;
+            self.decide(now);
+            return;
+        }
+        if !was_full {
             return;
         }
         if self.skip > 0 {
@@ -299,13 +322,18 @@ impl Flow {
 
 /// One stage's [`Flow`], shared by every request the stage sends.
 pub struct Gate {
+    stage: String,
     flow: Mutex<Flow>,
     changed: tokio::sync::Notify,
 }
 
 impl Gate {
-    pub fn new(adaptive: bool) -> Self {
-        Gate { flow: Mutex::new(Flow::new(adaptive)), changed: tokio::sync::Notify::new() }
+    pub fn new(stage: &str, adaptive: bool) -> Self {
+        Gate {
+            stage: stage.to_string(),
+            flow: Mutex::new(Flow::new(adaptive)),
+            changed: tokio::sync::Notify::new(),
+        }
     }
 
     pub fn limit(&self) -> usize {
@@ -343,7 +371,7 @@ impl Permit {
             (before, f.limit())
         };
         if before != after {
-            tracing::info!(from = before, to = after, "requests kept open changed");
+            tracing::info!(stage = %self.gate.stage, from = before, to = after, "requests kept open changed");
         }
         self.gate.changed.notify_waiters();
     }
@@ -357,7 +385,7 @@ impl Permit {
             (before, f.limit())
         };
         if before != after {
-            tracing::info!(from = before, to = after, "server busy; requests kept open changed");
+            tracing::info!(stage = %self.gate.stage, from = before, to = after, "server busy; requests kept open changed");
         }
         self.gate.changed.notify_waiters();
     }
@@ -454,6 +482,26 @@ mod tests {
         assert!(mins <= 15, "took {mins} minutes to keep seven open");
         sim.run(7, 40, 600);
         assert_eq!(sim.f.settled, 7, "and it ends on seven, not above");
+    }
+
+    /// A stage that cannot fill a higher limit never measures it. The try
+    /// has to end anyway.
+    #[test]
+    fn a_try_that_is_never_filled_is_given_up() {
+        let mut f = Flow::new(true);
+        let mut t = Instant::now();
+        f.settled = 12;
+        f.settled_rate = 0.2;
+        f.step = 12;
+        f.phase = Phase::Up;
+        f.set_limit(24, t);
+        for _ in 0..30 {
+            assert!(f.try_open(t));
+            t += Duration::from_secs(60);
+            f.answered(t);
+        }
+        assert_eq!(f.limit(), 12);
+        assert_eq!(f.settled, 12);
     }
 
     #[test]
