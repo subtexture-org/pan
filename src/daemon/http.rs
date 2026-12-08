@@ -108,6 +108,22 @@ pub struct HealthResponse {
     /// last counted in the background. A store not counted yet since the
     /// start is absent here and present in `stores`.
     pub counts: Vec<StoreCountsOut>,
+    /// When this process started.
+    #[serde(rename = "startedAt")]
+    pub started_at: String,
+    /// Model calls of the last two hours in 24 five-minute buckets, oldest
+    /// first, with the same numbers per stage under `byKind`. Kept in
+    /// memory since the start; a restart begins it again at zero.
+    #[schema(value_type = Object)]
+    pub last2h: serde_json::Value,
+    /// When a model call's result was last stored. Absent until one is.
+    #[serde(rename = "lastCompletedAt", skip_serializing_if = "Option::is_none")]
+    pub last_completed_at: Option<String>,
+    /// The last answer from a model address: when, whether it was a
+    /// success, and the stage and status. Absent until a call is made.
+    #[serde(rename = "upstreamLastAnswer", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub upstream_last_answer: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -552,6 +568,12 @@ async fn health(State(d): State<Shared>) -> Json<HealthResponse> {
             .model_calls
             .load(std::sync::atomic::Ordering::Relaxed),
         counts,
+        started_at: d
+            .started_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        last2h: d.telemetry.last2h(super::telemetry::now_secs()),
+        last_completed_at: d.telemetry.last_completed_at(),
+        upstream_last_answer: d.telemetry.upstream_last_answer(),
     })
 }
 
