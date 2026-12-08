@@ -67,6 +67,42 @@ pub mod xmp;
 /// pand is the single writer, so nothing else can have half-applied a change.
 /// Recover the guard, say so once per call site in the log, and carry on.
 /// (m4rq's rlex audit of pan, 2026-09-17.)
+/// Whether a query declares a BASE of its own, outside its strings.
+fn has_base(sparql: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let lower = sparql.to_ascii_lowercase();
+    let bytes: Vec<char> = lower.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                } else if c == '#' {
+                    while i < bytes.len() && bytes[i] != '\n' {
+                        i += 1;
+                    }
+                } else if bytes[i..].starts_with(&['b', 'a', 's', 'e'])
+                    && (i == 0 || !bytes[i - 1].is_alphanumeric() && bytes[i - 1] != '?' && bytes[i - 1] != '$' && bytes[i - 1] != ':')
+                    && bytes[i + 4..].iter().find(|x| !x.is_whitespace()) == Some(&'<')
+                {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| {
         tracing::warn!(
@@ -4271,10 +4307,11 @@ impl Pan {
     /// are written in stored spellings, and must not change or slow down
     /// when the ontology gains a name.
     ///
-    /// Not done here: a saved query's parameters and the short addresses
-    /// that name another store. Pan declares no parameter yet, and an
-    /// address in the query text is compared as written: a caller writes
-    /// the store's full addresses, root included.
+    /// Short addresses are written out first: `<pan/Image/x>` becomes this
+    /// store's full address for it, and `<user/pan/Image/x>` and
+    /// `<squad/user/pan/Image/x>` another store's, the same reading
+    /// `pan info` gives them (see [`Pan::expand_short_addresses`]). Not
+    /// done here: a saved query's parameters; Pan declares none yet.
     ///
     /// Besides the answer, the names the caller wrote as values inside an
     /// expression (`FILTER(?p = subtexture:title)`) that the ontology has
@@ -4285,7 +4322,7 @@ impl Pan {
         sparql: &str,
         stop: Option<oxigraph::sparql::CancellationToken>,
     ) -> Result<(QueryResults<'_>, Vec<String>)> {
-        let full = format!("{}{sparql}", self.asking_prologue());
+        let full = format!("{}{}", self.asking_prologue(), self.expand_short_addresses(sparql));
         let mut query = spargebra::SparqlParser::new()
             .parse_query(&full)
             .map_err(|e| anyhow!("SPARQL error: {e}"))?;
@@ -4350,6 +4387,79 @@ impl Pan {
 
     /// The prefixes a question from outside may use without declaring them:
     /// pand's own, and `subtexture:` for the shared names.
+    /// Every `<…>` in a query that is a short address, written out as the
+    /// full address it names. A short address has no scheme, so as written
+    /// it is a relative IRI, which does not parse without a BASE. Text in
+    /// strings and comments is left alone, so is anything inside brackets
+    /// that is not a short address (`?a < ?b` has spaces), and so is the
+    /// whole query when it declares its own BASE.
+    fn expand_short_addresses(&self, sparql: &str) -> String {
+        if has_base(sparql) {
+            return sparql.to_string();
+        }
+        let chars: Vec<char> = sparql.chars().collect();
+        let mut out = String::with_capacity(sparql.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '#' {
+                while i < chars.len() && chars[i] != '\n' {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            if c == '"' || c == '\'' {
+                let long = i + 2 < chars.len() && chars[i + 1] == c && chars[i + 2] == c;
+                let open = if long { 3 } else { 1 };
+                for _ in 0..open {
+                    out.push(c);
+                }
+                i += open;
+                while i < chars.len() {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        out.push(chars[i]);
+                        out.push(chars[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    let closes = if long {
+                        i + 2 < chars.len() && chars[i] == c && chars[i + 1] == c && chars[i + 2] == c
+                    } else {
+                        chars[i] == c
+                    };
+                    if closes {
+                        for _ in 0..open {
+                            out.push(c);
+                        }
+                        i += open;
+                        break;
+                    }
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            if c == '<' {
+                if let Some(len) = chars[i + 1..].iter().position(|&x| x == '>') {
+                    let inner: String = chars[i + 1..i + 1 + len].iter().collect();
+                    if !inner.contains(':') && !inner.contains('<') {
+                        if let Some(iri) = self.addr.iri_from_bracket(&format!("<{inner}>")) {
+                            out.push('<');
+                            out.push_str(&iri);
+                            out.push('>');
+                            i += len + 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push(c);
+            i += 1;
+        }
+        out
+    }
+
     fn asking_prologue(&self) -> String {
         format!("{}PREFIX subtexture: <{SHARED_NAMES_NS}>\n", self.prefix_prologue())
     }
@@ -5924,6 +6034,31 @@ GRAPH <https://repolex.ai/ontology/pan> {{
         let (_d, pan, a, _b) = store();
         let found = asked(&pan, "SELECT ?s ?t WHERE { ?r rdf:reifies <<( ?s subtexture:title ?t )>> }");
         assert_eq!(found, vec![format!("<{a}> | \"earlier\"")]);
+    }
+
+    /// A short address is written out to the full one it names, the way
+    /// `pan info` reads it; strings, comments, a less-than and a query with
+    /// its own BASE are left as they are.
+    #[test]
+    fn short_addresses_in_a_question_name_what_they_name_elsewhere() {
+        let (_d, pan, a, _b) = store();
+        let short = pan.addresses().bracket(&a);
+        assert!(short.starts_with("<pan/Image/"), "{short}");
+        let found = asked(&pan, &format!("SELECT ?t WHERE {{ VALUES ?s {{ {short} }} ?s pan:title ?t }}"));
+        assert_eq!(found, vec!["\"first\"".to_string()]);
+        let same = format!("{short}");
+        let written = pan.expand_short_addresses(&format!(
+            "# {same} in a comment\nSELECT ?x WHERE {{ ?x pan:title \"{same}\" FILTER(?a < ?b) }}"
+        ));
+        assert!(written.contains(&format!("# {same} in a comment")), "{written}");
+        assert!(written.contains(&format!("\"{same}\"")), "{written}");
+        assert!(written.contains("?a < ?b"), "{written}");
+        let based = "BASE <https://example.org/> SELECT * WHERE { <pan/Image/x> ?p ?o }";
+        assert_eq!(pan.expand_short_addresses(based), based);
+        assert_eq!(
+            pan.expand_short_addresses("SELECT * WHERE { <http://example.org/a> ?p ?o }"),
+            "SELECT * WHERE { <http://example.org/a> ?p ?o }"
+        );
     }
 
     #[test]

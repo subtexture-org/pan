@@ -52,7 +52,9 @@ fn usage() -> ! {
                refused and named for `syrinx query '<id>'`.\n  \
            pan sparql [<org/store>] \"<sparql>\"\n      \
                Run SPARQL you type against one store's graph; the default\n      \
-               store when no store is named.\n  \
+               store when no store is named. pan: is declared for you, and a\n      \
+               short address like <pan/Image/id> is read as that store's own,\n      \
+               the same as in `pan info`.\n  \
            pan stores\n      \
                List the stores pand serves, with the default marked.\n  \
            pan set   <pan/Image/id> rating=4 isPicked=true isRejected=false\n      \
@@ -107,6 +109,12 @@ fn usage() -> ! {
                The same seven commands for sets of videos (<pan/VideoSet/id>): the\n      \
                clips of one film, say. A VideoSet takes videos only, an ImageSet\n      \
                images only.\n\n\
+         FROM AN ID TO THE FILE\n  \
+           pan info '<pan/Image/k7m2p9x4>'    every fact about it, from any store\n  \
+           curl -o out.png http://127.0.0.1:7401/pan/media/k7m2p9x4\n      \
+               The file itself; …/pan/media/<id>/thumbnail for a small one.\n      \
+               pand finds the store. pan:mediaPath is relative to a folder\n      \
+               only pand knows: fetch through pand, do not look on disk.\n\n\
          pand must be running (start it with: pand). Config: {}",
         env!("CARGO_PKG_VERSION"),
         pan::daemon::config::config_dir()
