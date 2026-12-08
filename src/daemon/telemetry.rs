@@ -9,10 +9,22 @@ use std::sync::Mutex;
 
 pub const BUCKETS: usize = 24;
 pub const BUCKET_SECS: u64 = 300;
-/// Call times kept per bucket for the mean, the 95th percentile and the
-/// longest. Past this many, a bucket still counts calls and stops keeping
-/// their times.
-const SAMPLES: usize = 128;
+/// Call times are counted in bins whose edges grow by a fixed ratio, from
+/// 1 ms to about an hour: every call is counted, bins merge by addition,
+/// and the 95th percentile is off by at most one bin's width (about 12%).
+const BINS: usize = 128;
+const LONGEST_MS: f64 = 3_600_000.0;
+
+fn bin_of(ms: u64) -> usize {
+    let ms = (ms.max(1)) as f64;
+    let i = (ms.ln() / LONGEST_MS.ln() * BINS as f64).floor();
+    (i.max(0.0) as usize).min(BINS - 1)
+}
+
+/// The upper edge of a bin, in milliseconds.
+fn bin_top(i: usize) -> u64 {
+    LONGEST_MS.powf((i + 1) as f64 / BINS as f64).round() as u64
+}
 
 #[derive(Clone, Default)]
 struct Bucket {
@@ -20,7 +32,9 @@ struct Bucket {
     number: u64,
     processed: u64,
     failed: u64,
-    ms: Vec<u64>,
+    total_ms: u64,
+    max_ms: u64,
+    bins: Vec<u32>,
 }
 
 #[derive(Clone)]
@@ -37,16 +51,16 @@ impl Window {
         let number = now_secs / BUCKET_SECS;
         let b = &mut self.buckets[(number as usize) % BUCKETS];
         if b.number != number {
-            *b = Bucket { number, ..Bucket::default() };
+            *b = Bucket { number, bins: vec![0; BINS], ..Bucket::default() };
         }
         if ok {
             b.processed += 1;
         } else {
             b.failed += 1;
         }
-        if b.ms.len() < SAMPLES {
-            b.ms.push(ms);
-        }
+        b.total_ms += ms;
+        b.max_ms = b.max_ms.max(ms);
+        b.bins[bin_of(ms)] += 1;
     }
 
     /// The two hours ending now, oldest bucket first.
@@ -55,23 +69,38 @@ impl Window {
         let first = last.saturating_sub(BUCKETS as u64 - 1);
         let mut processed = vec![0u64; BUCKETS];
         let mut failed = vec![0u64; BUCKETS];
-        let mut ms: Vec<u64> = Vec::new();
+        let mut bins = vec![0u64; BINS];
+        let (mut total, mut max) = (0u64, 0u64);
         for (i, number) in (first..=last).enumerate() {
             let b = &self.buckets[(number as usize) % BUCKETS];
             if b.number == number {
                 processed[i] = b.processed;
                 failed[i] = b.failed;
-                ms.extend_from_slice(&b.ms);
+                total += b.total_ms;
+                max = max.max(b.max_ms);
+                for (all, n) in bins.iter_mut().zip(&b.bins) {
+                    *all += *n as u64;
+                }
             }
         }
-        ms.sort_unstable();
-        let (mean, p95, max) = match ms.last() {
-            None => (0.0, 0, 0),
-            Some(&max) => {
-                let mean = ms.iter().sum::<u64>() as f64 / ms.len() as f64;
-                let at = ((ms.len() - 1) as f64 * 0.95).round() as usize;
-                ((mean * 100.0).round() / 100.0, ms[at], max)
+        let calls: u64 = bins.iter().sum();
+        let (mean, p95) = if calls == 0 {
+            (0.0, 0)
+        } else {
+            // The bin holding the call at the 95th percentile, read as its
+            // upper edge and never past the longest call seen.
+            let want = (calls * 95).div_ceil(100);
+            let mut seen = 0u64;
+            let mut at = BINS - 1;
+            for (i, n) in bins.iter().enumerate() {
+                seen += n;
+                if seen >= want {
+                    at = i;
+                    break;
+                }
             }
+            let mean = total as f64 / calls as f64;
+            ((mean * 100.0).round() / 100.0, bin_top(at).min(max))
         };
         serde_json::json!({
             "bucketStartEpoch": first * BUCKET_SECS,
@@ -212,6 +241,29 @@ mod tests {
         t.record("embed", true, 1, later);
         assert_eq!(t.last2h(later)["byKind"]["embed"]["processed"], 2);
         assert_eq!(t.last2h(later)["byKind"]["caption"]["processed"], 0);
+    }
+
+    #[test]
+    fn every_call_counts_toward_the_95th_percentile() {
+        let t = Telemetry::default();
+        let at = 2_000_000 * BUCKET_SECS;
+        // A busy bucket of fast calls and a quiet one of slow calls: the
+        // percentile follows the calls, not the buckets.
+        for _ in 0..1900 {
+            t.record("embed", true, 9_000, at);
+        }
+        for _ in 0..100 {
+            t.record("embed", true, 60_000, at + BUCKET_SECS);
+        }
+        let s = t.last2h(at + BUCKET_SECS);
+        let p95 = s["p95Ms"].as_u64().unwrap();
+        assert!((9_000..=10_200).contains(&p95), "p95 {p95}");
+        assert_eq!(s["maxMs"], 60_000);
+        assert_eq!(s["meanMs"], 11_550.0);
+        for ms in [1u64, 9_000, 60_000, 3_600_000, 10_000_000] {
+            let i = bin_of(ms);
+            assert!(bin_top(i) as f64 >= ms.min(3_600_000) as f64 * 0.999, "{ms} in bin {i}");
+        }
     }
 
     #[test]
