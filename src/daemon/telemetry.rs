@@ -9,21 +9,25 @@ use std::sync::Mutex;
 
 pub const BUCKETS: usize = 24;
 pub const BUCKET_SECS: u64 = 300;
-/// Call times are counted in bins whose edges grow by a fixed ratio, from
-/// 1 ms to about an hour: every call is counted, bins merge by addition,
-/// and the 95th percentile is off by at most one bin's width (about 12%).
+/// Call times are counted in 128 bins: bin i holds [1.125^i, 1.125^(i+1))
+/// ms, bin 0 also anything at or under 1 ms, the last bin anything over
+/// about 57 minutes. Every call is counted, bins merge by addition, and
+/// the 95th percentile is off by at most half a bin, about 6%. The same
+/// layout as the other daemons' health counters, so their numbers agree.
 const BINS: usize = 128;
-const LONGEST_MS: f64 = 3_600_000.0;
+const RATIO: f64 = 1.125;
 
 fn bin_of(ms: u64) -> usize {
-    let ms = (ms.max(1)) as f64;
-    let i = (ms.ln() / LONGEST_MS.ln() * BINS as f64).floor();
+    if ms <= 1 {
+        return 0;
+    }
+    let i = ((ms as f64).ln() / RATIO.ln()).floor();
     (i.max(0.0) as usize).min(BINS - 1)
 }
 
-/// The upper edge of a bin, in milliseconds.
-fn bin_top(i: usize) -> u64 {
-    LONGEST_MS.powf((i + 1) as f64 / BINS as f64).round() as u64
+/// The geometric middle of a bin, in milliseconds.
+fn bin_middle(i: usize) -> u64 {
+    RATIO.powf(i as f64 + 0.5).round() as u64
 }
 
 #[derive(Clone, Default)]
@@ -87,8 +91,8 @@ impl Window {
         let (mean, p95) = if calls == 0 {
             (0.0, 0)
         } else {
-            // The bin holding the call at the 95th percentile, read as its
-            // upper edge and never past the longest call seen.
+            // The bin holding the call of rank ceil(0.95 n), read as its
+            // geometric middle and never past the longest call seen.
             let want = (calls * 95).div_ceil(100);
             let mut seen = 0u64;
             let mut at = BINS - 1;
@@ -100,7 +104,7 @@ impl Window {
                 }
             }
             let mean = total as f64 / calls as f64;
-            ((mean * 100.0).round() / 100.0, bin_top(at).min(max))
+            ((mean * 100.0).round() / 100.0, bin_middle(at).min(max))
         };
         serde_json::json!({
             "bucketStartEpoch": first * BUCKET_SECS,
@@ -257,12 +261,17 @@ mod tests {
         }
         let s = t.last2h(at + BUCKET_SECS);
         let p95 = s["p95Ms"].as_u64().unwrap();
-        assert!((9_000..=10_200).contains(&p95), "p95 {p95}");
+        assert!((8_500..=9_600).contains(&p95), "p95 {p95}");
         assert_eq!(s["maxMs"], 60_000);
         assert_eq!(s["meanMs"], 11_550.0);
-        for ms in [1u64, 9_000, 60_000, 3_600_000, 10_000_000] {
+        assert_eq!(bin_of(0), 0);
+        assert_eq!(bin_of(1), 0);
+        assert_eq!(bin_of(2), 5, "1.125^5 is 1.80, 1.125^6 is 2.03");
+        assert_eq!(bin_of(10_000_000), BINS - 1);
+        for ms in [9_000u64, 60_000, 600_000] {
             let i = bin_of(ms);
-            assert!(bin_top(i) as f64 >= ms.min(3_600_000) as f64 * 0.999, "{ms} in bin {i}");
+            let (low, high) = (RATIO.powi(i as i32), RATIO.powi(i as i32 + 1));
+            assert!(low <= ms as f64 && (ms as f64) < high, "{ms} in bin {i}");
         }
     }
 
