@@ -31,7 +31,7 @@ use oxigraph::store::Store;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
 pub mod address;
@@ -396,7 +396,22 @@ struct VectorIndex {
     added: Vec<(i64, u64)>,
 }
 
+/// A shared handle on one index. Each index has its own lock, so work on
+/// one index (a search, an insert, a save of its whole file) never waits on
+/// another. Lock order: the map of handles first, released before an index
+/// lock is taken; never the map while holding an index, never two indexes.
+type IndexHandle = Arc<Mutex<VectorIndex>>;
+
 impl VectorIndex {
+    /// Take `id` out of this index, if it is there.
+    fn remove_id(&mut self, id: &str) {
+        if let Some(key) = self.id_to_key.remove(id) {
+            self.key_to_id.remove(&key);
+            self.index.remove(key).ok();
+            self.dirty = true;
+        }
+    }
+
     /// A new, empty index for `name`, nothing read from disk. [`create`]
     /// loads the files beside it; [`Pan::rebuild_index`] fills one from the
     /// graph and saves it over whatever is there.
@@ -1376,7 +1391,10 @@ pub struct Pan {
     /// `(root the stored data has, root the repo declares)` when they differ.
     addresses_to_move: Option<(String, String)>,
     store: Store,
-    indexes: Mutex<HashMap<String, VectorIndex>>,
+    /// The indexes in memory, by name. This lock guards the map only: it is
+    /// held to look a handle up, open an index from disk or add one, and
+    /// released before any work on an index. See [`IndexHandle`].
+    indexes: Mutex<HashMap<String, IndexHandle>>,
     /// The ladder's work list, built from the graph when first asked and
     /// kept current by every write (issue #71). None until first use.
     work: Mutex<Option<work::WorkIndex>>,
@@ -3183,21 +3201,15 @@ impl Pan {
     /// Face record for face vectors.
     /// Take `id` out of one index (opened from disk if need be), if it is there.
     pub(crate) fn remove_from_index(&self, id: &str, index_name: &str) -> Result<()> {
-        let mut indexes = locked(&self.indexes);
-        if let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? {
-            if let Some(key) = vi.id_to_key.remove(id) {
-                vi.key_to_id.remove(&key);
-                vi.index.remove(key).ok();
-                vi.dirty = true;
-            }
+        if let Some(handle) = self.index_handle(index_name)? {
+            locked(&handle).remove_id(id);
         }
         Ok(())
     }
 
     pub(crate) fn remove_from_indexes(&self, id: &str) -> Result<()> {
         validate_pan_id(id)?;
-        let mut indexes = locked(&self.indexes);
-        let mut index_names: Vec<String> = indexes.keys().cloned().collect();
+        let mut index_names: Vec<String> = locked(&self.indexes).keys().cloned().collect();
         if let Ok(rd) = fs::read_dir(&self.layout.hnsw_root) {
             for e in rd.filter_map(|e| e.ok()) {
                 if !e.path().join("index.usearch").exists() {
@@ -3210,8 +3222,13 @@ impl Pan {
                 }
             }
         }
+        // One index at a time: its handle is looked up, then only its own
+        // lock is held while the node is taken out.
         for name in index_names {
-            if !indexes.contains_key(&name) {
+            let in_memory = locked(&self.indexes).get(&name).cloned();
+            let handle = if let Some(handle) = in_memory {
+                handle
+            } else {
                 let known =
                     fs::read_to_string(self.layout.hnsw_root.join(&name).join("keymap.json"))
                         .ok()
@@ -3221,18 +3238,12 @@ impl Pan {
                 if !known {
                     continue;
                 }
-                indexes.insert(
-                    name.clone(),
-                    VectorIndex::create(&self.layout.hnsw_root, &name, 0)?,
-                );
-            }
-            if let Some(vi) = indexes.get_mut(&name) {
-                if let Some(key) = vi.id_to_key.remove(id) {
-                    vi.key_to_id.remove(&key);
-                    vi.index.remove(key).ok();
-                    vi.dirty = true;
+                match self.index_handle(&name)? {
+                    Some(handle) => handle,
+                    None => continue,
                 }
-            }
+            };
+            locked(&handle).remove_id(id);
         }
         Ok(())
     }
@@ -3431,14 +3442,9 @@ impl Pan {
         npy_abs: Option<&Path>,
     ) -> Result<bool> {
         validate_pan_id(id)?;
-        let mut indexes = locked(&self.indexes);
-        if !indexes.contains_key(index_name) {
-            indexes.insert(
-                index_name.to_string(),
-                VectorIndex::create(&self.layout.hnsw_root, index_name, vec.len())?,
-            );
-        }
-        let vi = indexes.get_mut(index_name).unwrap();
+        let handle = self.index_handle_or_create(index_name, vec.len())?;
+        let mut guard = locked(&handle);
+        let vi = &mut *guard;
         if vec.len() != vi.dim {
             return Err(anyhow!(
                 "vector dim {} does not match index {} dim {}",
@@ -3474,15 +3480,89 @@ impl Pan {
     /// Every record whose `pan:enrichmentModel` is the index name and that carries a
     /// `pan:vectorPath` goes in: under the image's id when the record is an
     /// image embedding (reached through `pan:vectorData`), under its own id
-    /// for everything else (a Face). The lock on the indexes is held
-    /// throughout, so no vector is written anywhere while this runs. For
-    /// when the files on disk are damaged: the first write to such an index
-    /// fails naming this. Refuses when the graph names no vector for the
-    /// index, rather than writing an empty one.
+    /// for everything else (a Face). This index's own lock is held
+    /// throughout, so no vector is written to it and it is not saved while
+    /// this runs; every other index stays free. The rebuilt index is put
+    /// into the handle already in the map, so a caller holding that handle
+    /// sees the new index. For when the files on disk are damaged: the first
+    /// write to such an index fails naming this. Refuses when the graph
+    /// names no vector for the index, rather than writing an empty one.
     pub fn rebuild_index(&self, index_name: &str) -> Result<IndexRebuild> {
         validate_index_name(index_name)?;
         let started = std::time::Instant::now();
-        let mut indexes = locked(&self.indexes);
+        // The handle to rebuild into. The files on disk are not read: they
+        // may be the damaged ones this call is here to replace. When the
+        // index is not in memory, an empty stand-in goes into the map so
+        // that writers arriving meanwhile wait on its lock; it is locked
+        // before the map lock is released, which cannot block because no
+        // one else has the handle yet.
+        let dir = self.layout.hnsw_root.join(index_name);
+        let dir_was_there = dir.exists();
+        let handle: IndexHandle;
+        let mut guard: MutexGuard<'_, VectorIndex>;
+        let stand_in: bool;
+        {
+            let mut indexes = locked(&self.indexes);
+            let existing = indexes.get(index_name).cloned();
+            match existing {
+                Some(h) => {
+                    drop(indexes);
+                    handle = h;
+                    guard = locked(&handle);
+                    stand_in = false;
+                }
+                None => {
+                    handle = Arc::new(Mutex::new(VectorIndex::empty(
+                        &self.layout.hnsw_root,
+                        index_name,
+                        0,
+                    )?));
+                    guard = locked(&handle);
+                    indexes.insert(index_name.to_string(), Arc::clone(&handle));
+                    stand_in = true;
+                }
+            }
+        }
+        match self.rebuilt_index(index_name, started) {
+            Ok((fresh, report)) => {
+                *guard = fresh;
+                Ok(report)
+            }
+            Err(e) => {
+                // Leave things as they were. An index that was in memory
+                // keeps its old contents. A stand-in is taken back out of
+                // the map, so the next use opens the index from disk as it
+                // would have without this call.
+                drop(guard);
+                if stand_in {
+                    let mut indexes = locked(&self.indexes);
+                    if indexes
+                        .get(index_name)
+                        .is_some_and(|h| Arc::ptr_eq(h, &handle))
+                    {
+                        indexes.remove(index_name);
+                    }
+                    drop(indexes);
+                    if !dir_was_there {
+                        // Only removes the directory when it is still empty.
+                        let _ = fs::remove_dir(&dir);
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The work of [`Pan::rebuild_index`]: read the graph and the `.npy`
+    /// files into a new index, save it over the files on disk, and hand it
+    /// back with the report. The caller holds the lock of the index being
+    /// replaced, which keeps a periodic save of the old one from writing
+    /// the same files at the same time.
+    fn rebuilt_index(
+        &self,
+        index_name: &str,
+        started: std::time::Instant,
+    ) -> Result<(VectorIndex, IndexRebuild)> {
         let q = format!(
             "SELECT ?img ?link ?node ?vp WHERE {{ ?img ?link ?ref . ?ref pan:item ?node . \
              ?node pan:vectorPath ?vp ; pan:enrichmentModel {} . }}",
@@ -3585,24 +3665,26 @@ impl Pan {
             missing_sample,
             seconds: started.elapsed().as_secs_f64(),
         };
-        indexes.insert(index_name.to_string(), vi);
-        Ok(report)
+        Ok((vi, report))
     }
 
     pub fn contains_id(&self, id: &str, index_name: &str) -> bool {
-        let indexes = locked(&self.indexes);
-        indexes
-            .get(index_name)
-            .map(|vi| vi.id_to_key.contains_key(id))
+        let handle = locked(&self.indexes).get(index_name).cloned();
+        handle
+            .map(|h| locked(&h).id_to_key.contains_key(id))
             .unwrap_or(false)
     }
 
     /// `(dim, count)` for every index visible on disk or in memory.
     pub fn index_stats(&self) -> Vec<(String, IndexStats)> {
-        let indexes = locked(&self.indexes);
-        let mut out: Vec<(String, IndexStats)> = indexes
+        let handles: Vec<(String, IndexHandle)> = locked(&self.indexes)
             .iter()
-            .map(|(name, vi)| {
+            .map(|(name, handle)| (name.clone(), Arc::clone(handle)))
+            .collect();
+        let mut out: Vec<(String, IndexStats)> = handles
+            .iter()
+            .map(|(name, handle)| {
+                let vi = locked(handle);
                 (
                     name.clone(),
                     IndexStats {
@@ -3617,7 +3699,7 @@ impl Pan {
                 let Some(name) = e.file_name().to_str().map(String::from) else {
                     continue;
                 };
-                if indexes.contains_key(&name) || !e.path().join("index.usearch").exists() {
+                if handles.iter().any(|(n, _)| *n == name) || !e.path().join("index.usearch").exists() {
                     continue;
                 }
                 let count = fs::read_to_string(e.path().join("keymap.json"))
@@ -3681,9 +3763,10 @@ impl Pan {
                 return Ok(vec![]);
             }
         }
-        let mut indexes = locked(&self.indexes);
-        let vi = Self::index_loaded(&self.layout, &mut indexes, index_name)?
+        let handle = self
+            .index_handle(index_name)?
             .ok_or_else(|| anyhow!("no such index: {index_name} (no vectors attached yet?)"))?;
+        let vi = locked(&handle);
         if vi.dim != like.len() {
             return Err(anyhow!(
                 "query embedding dim {} does not match index {} dim {}",
@@ -3734,10 +3817,10 @@ impl Pan {
     /// vector in it yet.
     pub fn stored_vector(&self, id: &str, index_name: &str) -> Result<Option<Vec<f32>>> {
         validate_index_name(index_name)?;
-        let mut indexes = locked(&self.indexes);
-        let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+        let Some(handle) = self.index_handle(index_name)? else {
             return Ok(None);
         };
+        let vi = locked(&handle);
         let Some(key) = vi.id_to_key.get(id).copied() else {
             return Ok(None);
         };
@@ -3753,15 +3836,15 @@ impl Pan {
     }
 
     /// Every vector in one index at this moment: a snapshot copied out of
-    /// the index under its lock and handed back row by row in key order, so
+    /// the index under that index's own lock and handed back row by row in key order, so
     /// a slow reader never holds the lock. `data` is row-major, `ids.len()`
     /// rows of `dim`. None when there is no such index.
     pub fn all_vectors(&self, index_name: &str) -> Result<Option<VectorRows>> {
         validate_index_name(index_name)?;
-        let mut indexes = locked(&self.indexes);
-        let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+        let Some(handle) = self.index_handle(index_name)? else {
             return Ok(None);
         };
+        let vi = locked(&handle);
         let mut keys: Vec<(u64, &String)> = vi.id_to_key.iter().map(|(id, k)| (*k, id)).collect();
         keys.sort_unstable();
         let dim = vi.dim;
@@ -3794,10 +3877,10 @@ impl Pan {
             .map_err(|e| anyhow!("since must be RFC3339 with a zone, e.g. 2026-11-04T08:00:00-08:00: {e}"))?
             .timestamp_millis();
         let from_memory: Option<Vec<u64>> = {
-            let mut indexes = locked(&self.indexes);
-            let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+            let Some(handle) = self.index_handle(index_name)? else {
                 return Ok(None);
             };
+            let vi = locked(&handle);
             (since_ms >= vi.loaded_ms).then(|| {
                 let first = vi.added.partition_point(|(t, _)| *t < since_ms);
                 vi.added[first..].iter().map(|(_, k)| *k).collect()
@@ -3807,19 +3890,19 @@ impl Pan {
             Some(keys) => keys,
             None => {
                 let ids = self.embedded_since(index_name, since)?;
-                let mut indexes = locked(&self.indexes);
-                let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+                let Some(handle) = self.index_handle(index_name)? else {
                     return Ok(None);
                 };
+                let vi = locked(&handle);
                 let mut keys: Vec<u64> = ids.iter().filter_map(|id| vi.id_to_key.get(id).copied()).collect();
                 keys.sort_unstable();
                 keys
             }
         };
-        let mut indexes = locked(&self.indexes);
-        let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+        let Some(handle) = self.index_handle(index_name)? else {
             return Ok(None);
         };
+        let vi = locked(&handle);
         let dim = vi.dim;
         let mut ids = Vec::with_capacity(keys.len());
         let mut data: Vec<f32> = Vec::with_capacity(keys.len() * dim);
@@ -3847,10 +3930,10 @@ impl Pan {
     /// such index.
     pub fn vectors_for(&self, index_name: &str, wanted: &[String]) -> Result<Option<(VectorRows, usize)>> {
         validate_index_name(index_name)?;
-        let mut indexes = locked(&self.indexes);
-        let Some(vi) = Self::index_loaded(&self.layout, &mut indexes, index_name)? else {
+        let Some(handle) = self.index_handle(index_name)? else {
             return Ok(None);
         };
+        let vi = locked(&handle);
         let dim = vi.dim;
         let mut ids = Vec::with_capacity(wanted.len());
         let mut data: Vec<f32> = Vec::with_capacity(wanted.len() * dim);
@@ -3951,12 +4034,14 @@ impl Pan {
             None => None,
         };
         // The images to score: every id in the first index, in key order,
-        // that passes the gates. Dims are checked here, under the lock.
-        let candidates: Vec<String> = {
-            let mut indexes = locked(&self.indexes);
+        // that passes the gates. Dims are checked here, each index under its
+        // own lock, one at a time.
+        let (candidates, gated_out): (Vec<String>, usize) = {
             for ix in &req.indexes {
-                let vi = Self::index_loaded(&self.layout, &mut indexes, &ix.index)?
+                let handle = self
+                    .index_handle(&ix.index)?
                     .ok_or_else(|| anyhow!("no such index: {} (no vectors attached yet?)", ix.index))?;
+                let vi = locked(&handle);
                 for (h, w) in ix.heads.iter().enumerate() {
                     if w.len() != vi.dim {
                         return Err(anyhow!(
@@ -3968,38 +4053,37 @@ impl Pan {
                     }
                 }
             }
-            let first = Self::index_loaded(&self.layout, &mut indexes, &req.indexes[base].index)?
-                .expect("checked just above");
+            let handle = self
+                .index_handle(&req.indexes[base].index)?
+                .ok_or_else(|| anyhow!("index {} went away while scoring", req.indexes[base].index))?;
+            let first = locked(&handle);
             let mut keyed: Vec<(u64, &String)> = first.id_to_key.iter().map(|(id, k)| (*k, id)).collect();
             keyed.sort_unstable();
-            keyed
+            let candidates: Vec<String> = keyed
                 .into_iter()
                 .map(|(_, id)| id)
                 .filter(|id| !excluded.contains(*id))
                 .filter(|id| only.as_ref().map_or(true, |o| o.contains(*id)))
                 .cloned()
-                .collect()
-        };
-        let gated_out = {
-            let indexes = locked(&self.indexes);
-            indexes
-                .get(&req.indexes[base].index)
-                .map_or(0, |vi| vi.id_to_key.len())
-                .saturating_sub(candidates.len())
+                .collect();
+            let gated_out = first.id_to_key.len().saturating_sub(candidates.len());
+            (candidates, gated_out)
         };
         const BATCH: usize = 4096;
         let mut scored: Vec<ScoredImage> = Vec::with_capacity(candidates.len());
         let mut missing = 0usize;
         let mut logits = vec![0f32; heads_n];
         for batch in candidates.chunks(BATCH) {
-            // Copy this batch's vectors out under the lock: one block per
-            // index, a row per image, None where the image has no vector.
+            // Copy this batch's vectors out, each index under its own lock
+            // and one at a time: one block per index, a row per image, None
+            // where the image has no vector.
             let mut blocks: Vec<(usize, Vec<f32>, Vec<bool>)> = Vec::with_capacity(req.indexes.len());
             {
-                let mut indexes = locked(&self.indexes);
                 for ix in &req.indexes {
-                    let vi = Self::index_loaded(&self.layout, &mut indexes, &ix.index)?
+                    let handle = self
+                        .index_handle(&ix.index)?
                         .ok_or_else(|| anyhow!("index {} went away while scoring", ix.index))?;
+                    let vi = locked(&handle);
                     let dim = vi.dim;
                     let mut data = vec![0f32; batch.len() * dim];
                     let mut have = vec![false; batch.len()];
@@ -4211,15 +4295,16 @@ impl Pan {
         Ok((snapshot, out))
     }
 
-    /// The named index, opened from disk on first use. None when no index of
-    /// that name exists on disk or in memory.
-    fn index_loaded<'a>(
-        layout: &PanLayout,
-        indexes: &'a mut HashMap<String, VectorIndex>,
-        index_name: &str,
-    ) -> Result<Option<&'a mut VectorIndex>> {
+    /// The handle of the named index, opened from disk on first use. None
+    /// when no index of that name exists on disk or in memory. The map lock
+    /// is held while the files are read, so two callers cannot both open the
+    /// same index, and is released before the handle is returned: the caller
+    /// locks the handle itself.
+    fn index_handle(&self, index_name: &str) -> Result<Option<IndexHandle>> {
+        let mut indexes = locked(&self.indexes);
         if !indexes.contains_key(index_name)
-            && layout
+            && self
+                .layout
                 .hnsw_root
                 .join(index_name)
                 .join("index.usearch")
@@ -4227,10 +4312,30 @@ impl Pan {
         {
             indexes.insert(
                 index_name.to_string(),
-                VectorIndex::create(&layout.hnsw_root, index_name, 0)?,
+                Arc::new(Mutex::new(VectorIndex::create(
+                    &self.layout.hnsw_root,
+                    index_name,
+                    0,
+                )?)),
             );
         }
-        Ok(indexes.get_mut(index_name))
+        Ok(indexes.get(index_name).cloned())
+    }
+
+    /// The handle of the named index, opened from disk when its files are
+    /// there and made empty with `dim` dimensions when they are not.
+    fn index_handle_or_create(&self, index_name: &str, dim: usize) -> Result<IndexHandle> {
+        let mut indexes = locked(&self.indexes);
+        if let Some(handle) = indexes.get(index_name) {
+            return Ok(Arc::clone(handle));
+        }
+        let handle = Arc::new(Mutex::new(VectorIndex::create(
+            &self.layout.hnsw_root,
+            index_name,
+            dim,
+        )?));
+        indexes.insert(index_name.to_string(), Arc::clone(&handle));
+        Ok(handle)
     }
 
     // ── SPARQL ────────────────────────────────────────────────────────────────
@@ -4981,8 +5086,12 @@ impl Pan {
     /// lives in memory and in its `.npy`: a kill in between loses it from the
     /// index only, and `rebuild_index` puts it back from the file.
     pub fn flush(&self) -> Result<()> {
-        let mut indexes = locked(&self.indexes);
-        for vi in indexes.values_mut() {
+        // The map lock is released before any file is written, and each
+        // index is locked only for its own save, so a save of one index
+        // holds up nothing on another.
+        let handles: Vec<IndexHandle> = locked(&self.indexes).values().cloned().collect();
+        for handle in handles {
+            let mut vi = locked(&handle);
             if vi.dirty {
                 vi.save()?;
                 vi.dirty = false;
@@ -5651,6 +5760,84 @@ mod bulk_vector_tests {
         let mut bad = req.clone();
         bad.indexes[0].heads[0] = vec![1.0];
         assert!(pan.score_store(&bad).unwrap_err().to_string().contains("weights"));
+    }
+
+    /// Each index has its own lock: while one index is held (as a save of
+    /// its whole file holds it), an insert and a search on another index
+    /// still finish.
+    #[test]
+    fn a_held_index_does_not_block_work_on_another_index() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let pan = Pan::open(dir.path()).unwrap();
+        assert!(pan.index_insert("a1", "a", &[1.0, 0.0], None).unwrap());
+        assert!(pan.index_insert("b1", "b", &[1.0, 0.0, 0.0], None).unwrap());
+
+        let a = pan.index_handle("a").unwrap().unwrap();
+        let held = locked(&a);
+        let (other_done, other_rx) = mpsc::channel();
+        let (same_started, same_started_rx) = mpsc::channel();
+        let (same_done, same_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let added = pan.index_insert("b2", "b", &[0.0, 1.0, 0.0], None).unwrap();
+                let hits = pan.search("", &[0.0, 1.0, 0.0], 1, "b", None).unwrap();
+                let stats = pan.all_vectors("b").unwrap().unwrap().ids.len();
+                other_done.send((added, hits[0].id.clone(), stats)).unwrap();
+            });
+            // Work on index "b" finishes while "a" is still held. The wait
+            // is only an upper bound for a failing run; a passing run
+            // returns as soon as the other thread is done.
+            let (added, nearest, count) = other_rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("work on index b waited on the lock of index a");
+            assert!(added);
+            assert_eq!(nearest, "b2");
+            assert_eq!(count, 2);
+
+            // Work on the held index itself does wait, and goes through
+            // once the lock is let go.
+            scope.spawn(|| {
+                same_started.send(()).unwrap();
+                same_done.send(pan.index_insert("a2", "a", &[0.0, 1.0], None).unwrap()).unwrap();
+            });
+            same_started_rx.recv().unwrap();
+            assert!(same_rx.try_recv().is_err(), "an insert into the held index got through");
+            assert_eq!(held.id_to_key.len(), 1);
+            drop(held);
+            assert!(same_rx.recv().unwrap());
+        });
+        assert!(pan.contains_id("a2", "a"));
+        pan.flush().unwrap();
+    }
+
+    /// A rebuild puts the new index into the handle already in the map, so
+    /// a handle taken before the rebuild sees the rebuilt index.
+    #[test]
+    fn rebuild_keeps_the_handle_and_a_failed_rebuild_leaves_no_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let pan = Pan::open(dir.path()).unwrap();
+        let none = serde_json::Map::new();
+        let img = pan.put(&tiny_png(1), Some("image/png")).unwrap();
+        pan.write_embedding(&img.id, "a", "a", &[1.0, 0.0], &none).unwrap();
+        let before = pan.index_handle("a").unwrap().unwrap();
+        // Something in memory that the graph does not name is dropped.
+        assert!(pan.index_insert("stray", "a", &[0.0, 1.0], None).unwrap());
+        let report = pan.rebuild_index("a").unwrap();
+        assert_eq!((report.dim, report.vectors), (2, 1));
+        let after = pan.index_handle("a").unwrap().unwrap();
+        assert!(Arc::ptr_eq(&before, &after));
+        assert_eq!(locked(&before).id_to_key.len(), 1);
+        assert!(pan.contains_id(&img.id, "a"));
+        assert!(!pan.contains_id("stray", "a"));
+
+        // A rebuild the graph has nothing for fails and leaves nothing
+        // behind: no index in memory, no directory on disk.
+        assert!(pan.rebuild_index("nothing").is_err());
+        assert!(pan.index_handle("nothing").unwrap().is_none());
+        assert!(!pan.layout.hnsw_root.join("nothing").exists());
+        assert!(pan.index_stats().iter().all(|(name, _)| name != "nothing"));
     }
 
     #[test]
