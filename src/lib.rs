@@ -247,7 +247,18 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .ok_or_else(|| anyhow!("write_atomic: no file name in {}", path.display()))?;
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_file_name(format!(".{name}.{}-{n}.partial", std::process::id()));
-    fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
+    // Forced to disk before the rename, so a crash leaves either the old
+    // file or the whole new one, never a renamed file with missing bytes.
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("write {}", tmp.display()));
+    }
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(e).with_context(|| format!("rename {} → {}", tmp.display(), path.display()));
@@ -823,6 +834,11 @@ pub struct SettableField {
 /// range), read from the ontology text. The one list every roster that
 /// claims to be "what the ontology declares" is built from.
 fn declared_datatype_properties() -> Vec<(String, String, String)> {
+    static PARSED: std::sync::OnceLock<Vec<(String, String, String)>> = std::sync::OnceLock::new();
+    PARSED.get_or_init(parse_datatype_properties).clone()
+}
+
+fn parse_datatype_properties() -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for chunk in PAN_ONTOLOGY_TTL.split("\npan:").skip(1) {
         let Some(name_end) = chunk.find(' ') else {
@@ -2550,7 +2566,7 @@ impl Pan {
             return Ok(false);
         }
         self.insert_quads(&[self.quad(&subject, "enrichmentCompleteDate", &now_local())])?;
-        self.restamp(id)?;
+        self.restamp_committed(id);
         Ok(true)
     }
 
@@ -2732,7 +2748,7 @@ impl Pan {
             let _ = fs::remove_file(&abs);
             return Err(e);
         }
-        self.restamp(id)?;
+        self.restamp_committed(id);
         Ok(rel)
     }
 
@@ -2808,7 +2824,7 @@ impl Pan {
             let _ = fs::remove_file(&abs);
             return Err(e);
         }
-        self.restamp(id)?;
+        self.restamp_committed(id);
         Ok(rel)
     }
 
@@ -3434,7 +3450,7 @@ impl Pan {
             }
         }
         self.refresh_needs(id);
-        self.restamp(id)?;
+        self.restamp_committed(id);
         Ok(report)
     }
 
@@ -3483,18 +3499,20 @@ impl Pan {
         if let Some(npy_abs) = npy_abs {
             npy::write_f32_1d(npy_abs, vec)?;
         }
+        // The vector goes into the index before the id is recorded, so an
+        // id is never listed as present without its vector.
         let key = vi.next_key;
-        vi.next_key += 1;
-        vi.id_to_key.insert(id.to_string(), key);
-        vi.key_to_id.insert(key, id.to_string());
-        vi.added.push((chrono::Utc::now().timestamp_millis(), key));
-        let needed = vi.id_to_key.len();
+        let needed = vi.id_to_key.len() + 1;
         if vi.index.capacity() < needed {
             vi.index.reserve(needed.max(1024))?;
         }
         vi.index
             .add(key, vec)
             .map_err(|e| anyhow!("usearch add (id {}, index {}): {}", id, index_name, e))?;
+        vi.next_key += 1;
+        vi.id_to_key.insert(id.to_string(), key);
+        vi.key_to_id.insert(key, id.to_string());
+        vi.added.push((chrono::Utc::now().timestamp_millis(), key));
         vi.dirty = true;
         Ok(true)
     }
@@ -4705,7 +4723,8 @@ impl Pan {
         // then Pan's block is re-authored from the graph as on any write.
         let land = || -> Result<()> {
             let _held = self.media_lock(&abs);
-            let existing = xmp::read_xmp_packet_from_bytes(&bytes).unwrap_or(None);
+            let existing = xmp::read_xmp_packet_from_bytes(&bytes)
+                .with_context(|| format!("read the XMP already in {}", abs.display()))?;
             let mut kept: Vec<String> = match &existing {
                 Some(prev) => xmp::split_descriptions(prev)
                     .into_iter()
@@ -4754,6 +4773,15 @@ impl Pan {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut h);
         locked(&self.media_locks[(h.finish() as usize) % MEDIA_LOCKS])
+    }
+
+    /// Rewrite the image's XMP after a change the graph has already taken.
+    /// The graph is the record; a file that could not be rewritten is logged
+    /// and caught up by the next rewrite, and the change stands.
+    fn restamp_committed(&self, id: &str) {
+        if let Err(e) = self.restamp(id) {
+            tracing::warn!(id, error = %format!("{e:#}"), "the graph took the change but the image's XMP was not rewritten");
+        }
     }
 
     pub fn restamp(&self, id: &str) -> Result<()> {
@@ -4809,7 +4837,10 @@ impl Pan {
         if !xmp::is_png(&bytes) {
             return Ok(()); // other media carries no XMP
         }
-        let mut existing = xmp::read_xmp_packet_from_bytes(&bytes).unwrap_or(None);
+        // An unreadable packet stops the rewrite: carrying on as if the file
+        // held none would write over the producer's own Descriptions.
+        let mut existing = xmp::read_xmp_packet_from_bytes(&bytes)
+            .with_context(|| format!("read the XMP already in {}", abs.display()))?;
         if let (Some(text), Some((from, to))) = (existing.as_mut(), rename) {
             *text = text.replace(from, to);
         }
@@ -5184,15 +5215,22 @@ impl Pan {
         // The map lock is released before any file is written, and each
         // index is locked only for its own save, so a save of one index
         // holds up nothing on another.
+        // One index that cannot be saved does not stop the others; the
+        // first failure is what the caller hears about.
         let handles: Vec<IndexHandle> = locked(&self.indexes).values().cloned().collect();
+        let mut first_failure = None;
         for handle in handles {
             let mut vi = locked(&handle);
             if vi.dirty {
-                vi.save()?;
-                vi.dirty = false;
+                match vi.save() {
+                    Ok(()) => vi.dirty = false,
+                    Err(e) => {
+                        first_failure.get_or_insert(e);
+                    }
+                }
             }
         }
-        Ok(())
+        first_failure.map_or(Ok(()), Err)
     }
 
     fn quad(&self, subject: &NamedNode, local: &str, value: &str) -> Quad {

@@ -43,9 +43,8 @@ query media.
 To start from the example:
 
 ```sh
-mkdir -p ~/.config/pan/prompts
+mkdir -p ~/.config/pan
 cp config.example.yml ~/.config/pan/config.yml
-cp prompts/full-caption.default.md ~/.config/pan/prompts/
 pand check-config
 ```
 

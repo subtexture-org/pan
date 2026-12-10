@@ -18,9 +18,11 @@ port: 7401
 models:
   caption:
     url: http://127.0.0.1:1215/percept/vlm
-    # THE NAME. One name for this model, everywhere Pan says which model did
-    # something: the graph, the file, the file name, the log line. Lowercase
-    # letters, digits and single dashes — no periods, no spaces, no slashes.
+    # THE NAME, as the server wants it on the wire; it is sent as written.
+    # Pan's own label for the model, used in the graph, in file names and in
+    # the log, is the part after the last slash, lowercased, with anything
+    # that is not a letter or digit turned into a dash:
+    # `qwen/qwen3.8-27b` is labelled `qwen3-8-27b`.
     model: qwen3-8-27b
     # THE PROMPT. REQUIRED, and it names the file. Prompts live in one flat
     # folder, ~/.config/pan/prompts/. A name ending .default.md is one Pan

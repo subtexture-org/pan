@@ -447,16 +447,25 @@ impl DaemonConfig {
                 )
             })?;
             if let Some(name) = m.prompt.take() {
-                let prompts = path.parent().unwrap_or(Path::new(".")).join("prompts");
-                let (rel, file) = resolve_prompt(&prompts, name.trim());
-                let text = std::fs::read_to_string(&file).with_context(|| {
-                    format!(
-                        "{}: stage {stage} names prompt {}, which is not readable at {}",
-                        path.display(),
-                        name.trim(),
-                        file.display(),
-                    )
-                })?;
+                let (rel, file) = resolve_prompt(&prompts_dir, name.trim());
+                // A check writes nothing, so on a machine pand has never
+                // started on, a shipped prompt is not on disk yet. Starting
+                // would put it there, so the check reads the shipped text.
+                let shipped = SHIPPED_PROMPTS
+                    .iter()
+                    .find(|(n, _)| *n == name.trim() && !install_defaults && !file.exists())
+                    .map(|(_, text)| text.to_string());
+                let text = match shipped {
+                    Some(text) => text,
+                    None => std::fs::read_to_string(&file).with_context(|| {
+                        format!(
+                            "{}: stage {stage} names prompt {}, which is not readable at {}",
+                            path.display(),
+                            name.trim(),
+                            file.display(),
+                        )
+                    })?,
+                };
                 m.prompt_path = Some(rel);
                 if text.trim().is_empty() {
                     return Err(anyhow!(

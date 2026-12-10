@@ -588,14 +588,15 @@ async fn next_work(
     flying: &std::collections::HashSet<String>,
     want: usize,
 ) -> Result<Vec<PendingItem>> {
-    // Ask for more than is wanted so images on hold or in flight do not
-    // starve the ones behind them.
+    // Ask for as many more as are on hold or in flight, so they can never
+    // fill the answer and hide the images behind them.
+    let held = d.holding_count(&store.entry.id, stage);
     let pending: Vec<PendingItem> = {
         let s = store.clone();
         let model = ep.label();
         let since = d.cfg.backfill_since.clone();
         let gate = gate_for(stage, link, &d.cfg);
-        let ask = BATCH * 4 + flying.len() + want;
+        let ask = held + flying.len() + want;
         tokio::task::spawn_blocking(move || {
             s.pan.pending_for_gated(link, &model, gate, ask, since.as_deref())
         })

@@ -1382,8 +1382,7 @@ async fn get_state(
     responses((status = 200, description = "W3C sparql-results+json (SELECT/ASK) or N-Triples (CONSTRUCT/DESCRIBE)"), (status = 400, body = ErrorBody)))]
 async fn query(State(d): State<Shared>, Json(body): Json<QueryBody>) -> Result<Response, ApiError> {
     let store = d.store_for(body.store.as_deref()).map_err(map_err)?;
-    let (results, _left) = store.pan.ask(&body.query, None).map_err(map_err)?;
-    serialize_results(results)
+    run_sparql_on(store, &body.query).await
 }
 
 #[utoipa::path(get, path = "/pan/{org}/{store}/images", tag = "query",
@@ -1504,6 +1503,10 @@ async fn run_sparql(d: &Daemon, id: &str, sparql: &str) -> Result<Response, ApiE
     let store = d
         .store_for(Some(id))
         .map_err(|e| ApiError(StatusCode::NOT_FOUND, format!("{e:#}")))?;
+    run_sparql_on(store, sparql).await
+}
+
+async fn run_sparql_on(store: Arc<super::StoreHandle>, sparql: &str) -> Result<Response, ApiError> {
     // The query runs on a blocking thread and this handler waits for it.
     // When the caller goes away the server drops this handler, the guard
     // drops with it, and the query stops at its next step. Run on the

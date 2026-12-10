@@ -267,6 +267,14 @@ impl Daemon {
         }
     }
 
+    /// How many of one store's images are waiting out a failure at one stage.
+    pub fn holding_count(&self, store: &str, stage: &str) -> usize {
+        crate::locked(&self.attempts)
+            .iter()
+            .filter(|((s, _, st), att)| s == store && st == stage && att.at.elapsed() < TRANSIENT_BACKOFF)
+            .count()
+    }
+
     pub fn last_attempt(&self, store: &str, media: &str, stage: &str) -> Option<Attempt> {
         let a = crate::locked(&self.attempts);
         a.get(&(store.to_string(), media.to_string(), stage.to_string()))

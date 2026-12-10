@@ -82,7 +82,9 @@ fn usage() -> ! {
            pan trash empty <org/store>\n      \
                Remove everything in one store's trash from disk now. No undo.\n  \
            pan redo  <pan/Image/id> embed\n      \
-               Run one stage again: caption, embed, segment, pose, depth or face.\n      \
+               Run one stage again. The stages: embed, dino, caption, pose,\n      \
+               segment, depth, face, color-light, pose-geo, face-primary,\n      \
+               face-affect.\n      \
                Images only; videos do not go through the stages.\n  \
            pan imageset create [<org/store>] [<id>] \"<description>\"\n      \
                Start a set of images. <id> is the set's name and its address,\n      \
