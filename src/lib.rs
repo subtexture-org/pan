@@ -1600,6 +1600,8 @@ pub struct Pan {
     addr: Addresses,
     /// Who may read the store, from the repo's `.lex/repo.yml`.
     visibility: address::Visibility,
+    /// Whom a shared store is shared with, from the same file.
+    readable_by: Vec<String>,
     /// `(root the stored data has, root the repo declares)` when they differ.
     addresses_to_move: Option<(String, String)>,
     store: Store,
@@ -1705,6 +1707,7 @@ impl Pan {
             store_id: store_id.to_string(),
             addr,
             visibility: declared.visibility,
+            readable_by: declared.readable_by.clone(),
             addresses_to_move,
             store,
             indexes: Mutex::new(HashMap::new()),
@@ -1735,56 +1738,11 @@ impl Pan {
         self.visibility
     }
 
-    /// Whom a shared store is shared with: the souls and squads the graph's
-    /// own description names, each by its address.
-    pub fn readable_by(&self) -> Vec<String> {
-        let graph_node = self.addr.graph_node();
-        self.store
-            .quads_for_pattern(
-                Some((&graph_node).into()),
-                Some(pan_iri("readableBy").as_ref()),
-                None,
-                Some(oxigraph::model::GraphNameRef::DefaultGraph),
-            )
-            .filter_map(|q| match q.ok()?.object {
-                Term::NamedNode(n) => Some(n.into_string()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Say whom a shared store is shared with, replacing whoever was named
-    /// before: each a soul's address or a squad's. The list is kept in the
-    /// graph's own description. It lets nobody in unless the store's
-    /// visibility is `shared`.
-    pub fn share_with(&self, readers: &[String]) -> Result<()> {
-        let graph_node = self.addr.graph_node();
-        let home = oxigraph::model::GraphName::DefaultGraph;
-        let named: Vec<Quad> = readers
-            .iter()
-            .map(|r| {
-                let reader = NamedNode::new(r.trim_end_matches('/')).map_err(|e| anyhow!("{r} is not an address: {e}"))?;
-                Ok(Quad::new(graph_node.clone(), pan_iri("readableBy"), reader, home.clone()))
-            })
-            .collect::<Result<_>>()?;
-        let before: Vec<Quad> = self
-            .store
-            .quads_for_pattern(
-                Some((&graph_node).into()),
-                Some(pan_iri("readableBy").as_ref()),
-                None,
-                Some(home.as_ref()),
-            )
-            .collect::<std::result::Result<_, _>>()?;
-        let mut t = self.store.start_transaction()?;
-        for q in &before {
-            t.remove(q.as_ref());
-        }
-        for q in &named {
-            t.insert(q.as_ref());
-        }
-        t.commit().context("commit the readers of the store")?;
-        Ok(())
+    /// Whom a shared store is shared with, as its repo declares: the
+    /// address of each soul or squad. The same list is written on the
+    /// graph's own description at every open.
+    pub fn readable_by(&self) -> &[String] {
+        &self.readable_by
     }
 
     /// `(stored root, declared root)` when the data in the store is under
@@ -1955,9 +1913,15 @@ impl Pan {
                 pan_iri("visibility"),
                 Literal::new_simple_literal(self.visibility.as_str()).into(),
             ));
+            for reader in &self.readable_by {
+                match NamedNode::new(reader.trim_end_matches('/')) {
+                    Ok(reader) => description.push((pan_iri("readableBy"), reader.into())),
+                    Err(e) => tracing::warn!(store = %self.store_id, reader, "readable_by names something that is not an address ({e}); it is left out"),
+                }
+            }
         }
         for home in [oxigraph::model::GraphName::DefaultGraph, self.addr.graph()] {
-            for predicate in [rdf_type(), pan_iri("owner"), pan_iri("visibility")] {
+            for predicate in [rdf_type(), pan_iri("owner"), pan_iri("visibility"), pan_iri("readableBy")] {
                 let stale: Vec<Quad> = self
                     .store
                     .quads_for_pattern(

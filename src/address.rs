@@ -300,6 +300,9 @@ impl Visibility {
 pub struct Declared {
     pub addresses: Addresses,
     pub visibility: Visibility,
+    /// Whom a shared store is shared with: the address of each soul or
+    /// squad, as written.
+    pub readable_by: Vec<String>,
 }
 
 /// The `.lex/repo.yml` that speaks for a store: the one in the repo whose
@@ -317,11 +320,15 @@ fn repo_yml_of(store_root: &Path) -> Option<PathBuf> {
 /// `https://repolex.ai/{squad}/{username}/`, otherwise `https://repolex.ai/`.
 /// `visibility:` is `private`, `shared` or `public`, `private` when absent;
 /// any other value is an error naming the file and the value.
+/// `readable_by:` lists whom a shared store is shared with, each the address
+/// of a soul (`https://repolex.ai/{squad}/{user}/soul/Soul/{user}`) or of a
+/// whole squad (`https://repolex.ai/{squad}`). Both keys may instead sit in
+/// an `access:` block.
 ///
 /// A missing file declares nothing. A file that is not YAML is warned about
 /// and declares nothing, as git-lex treats it.
 pub fn declared_at(store_root: &Path) -> Result<Declared> {
-    let nothing = Declared { addresses: Addresses::unscoped(), visibility: Visibility::Private };
+    let nothing = Declared { addresses: Addresses::unscoped(), visibility: Visibility::Private, readable_by: Vec::new() };
     let Some(path) = repo_yml_of(store_root) else {
         return Ok(nothing);
     };
@@ -336,7 +343,21 @@ pub fn declared_at(store_root: &Path) -> Result<Declared> {
         }
     };
     let text = |key: &str| yml.get(key).and_then(|v| v.as_str()).map(str::trim);
-    let visibility = match yml.get("visibility") {
+    // `visibility:` and `readable_by:` sit at the top of the file, or in an
+    // `access:` block; the top of the file is read first.
+    let access = yml.get("access").filter(|a| a.is_mapping());
+    let stated = |key: &str| yml.get(key).or_else(|| access.and_then(|a| a.get(key)));
+    let readable_by: Vec<String> = match stated("readable_by") {
+        Some(serde_yaml::Value::String(one)) => vec![one.trim().to_string()],
+        Some(serde_yaml::Value::Sequence(many)) => {
+            many.iter().filter_map(|v| v.as_str()).map(|s| s.trim().to_string()).collect()
+        }
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect();
+    let visibility = match stated("visibility") {
         None | Some(serde_yaml::Value::Null) => Visibility::Private,
         Some(v) => match v.as_str().map(str::trim) {
             Some("private") => Visibility::Private,
@@ -356,7 +377,7 @@ pub fn declared_at(store_root: &Path) -> Result<Declared> {
         (Some(squad), Some(user)) => Addresses::scoped(squad, user).unwrap_or_else(Addresses::unscoped),
         _ => Addresses::unscoped(),
     };
-    Ok(Declared { addresses, visibility })
+    Ok(Declared { addresses, visibility, readable_by })
 }
 
 #[cfg(test)]

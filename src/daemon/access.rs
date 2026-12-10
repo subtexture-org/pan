@@ -103,7 +103,7 @@ impl StoreHandle {
                 crate::address::Visibility::Shared => tessera::Visibility::Shared,
                 crate::address::Visibility::Public => tessera::Visibility::Public,
             },
-            readable_by: self.pan.readable_by(),
+            readable_by: self.pan.readable_by().to_vec(),
         }]
     }
 }
@@ -157,7 +157,7 @@ mod tests {
     /// shared with the squad, and a bare store that is nobody's.
     fn daemon(dir: &std::path::Path) -> Daemon {
         let mut stores = String::from("stores:\n");
-        for (name, visibility, genesis) in [("alice", "private", "a"), ("bob", "shared", "b")] {
+        for (name, visibility, genesis) in [("alice", "private", "a"), ("bob", "shared\nreadable_by:\n  - https://repolex.ai/mysquad", "b"), ("carol", "shared", "d")] {
             let repo = dir.join(name);
             std::fs::create_dir_all(repo.join(".git")).unwrap();
             std::fs::create_dir_all(repo.join(".lex")).unwrap();
@@ -233,9 +233,9 @@ mod tests {
         let alice = soul("mysquad", "alice", "a");
         let stranger = soul("othersquad", "mallory", "c");
         let bobs = d.store("mysquad/bob").unwrap();
-        // Shared, and naming nobody yet: still only the owner's.
-        assert!(d.permits_under(AuthMode::Enforced, Some(&alice), &bobs, Need::Read).is_err());
-        bobs.pan.share_with(&["https://repolex.ai/mysquad".to_string()]).unwrap();
+        // Shared and naming nobody: still only the owner's.
+        let carols = d.store("mysquad/carol").unwrap();
+        assert!(d.permits_under(AuthMode::Enforced, Some(&alice), &carols, Need::Read).is_err());
         assert!(d.permits_under(AuthMode::Enforced, Some(&alice), &bobs, Need::Read).is_ok());
         assert!(d.permits_under(AuthMode::Enforced, Some(&stranger), &bobs, Need::Read).is_err());
         assert!(d.permits_under(AuthMode::Enforced, Some(&alice), &bobs, Need::Write).is_err());
