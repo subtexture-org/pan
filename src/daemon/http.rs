@@ -104,8 +104,26 @@ pub struct HealthResponse {
     pub images_stored: u64,
     /// Calls made to model endpoints since this process started.
     pub model_calls: u64,
-    /// Per store: images and how many of them have each derived record.
+    /// Per store: images and how many of them have each derived record, as
+    /// last counted in the background. A store not counted yet since the
+    /// start is absent here and present in `stores`.
     pub counts: Vec<StoreCountsOut>,
+    /// When this process started.
+    #[serde(rename = "startedAt")]
+    pub started_at: String,
+    /// Model calls of the last two hours in 24 five-minute buckets, oldest
+    /// first, with the same numbers per stage under `byKind`. Kept in
+    /// memory since the start; a restart begins it again at zero.
+    #[schema(value_type = Object)]
+    pub last2h: serde_json::Value,
+    /// When a model call's result was last stored. Absent until one is.
+    #[serde(rename = "lastCompletedAt", skip_serializing_if = "Option::is_none")]
+    pub last_completed_at: Option<String>,
+    /// The last answer from a model address: when, whether it was a
+    /// success, and the stage and status. Absent until a call is made.
+    #[serde(rename = "upstreamLastAnswer", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    pub upstream_last_answer: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -495,43 +513,29 @@ fn media_iri_bracket(pan: &crate::Pan, iri: &str) -> String {
 
 #[utoipa::path(get, path = "/pan/health", tag = "meta", responses((status = 200, body = HealthResponse)))]
 async fn health(State(d): State<Shared>) -> Json<HealthResponse> {
+    // Answered from memory only: the counts are the ones the refresher
+    // last took. A store it has not reached yet is left out of `counts`
+    // until it has; counting here would run a long query per store on
+    // every call made just after a start.
     let counts: Vec<StoreCountsOut> = {
-        let stores = d.stores.clone();
-        let d2 = d.clone();
-        tokio::task::spawn_blocking(move || {
-            stores
-                .iter()
-                .map(|s| {
-                    // From the cache the refresher keeps (issue #71); only a
-                    // store the refresher has not reached yet is counted here.
-                    let cached = crate::locked(&d2.counts_cache)
-                        .get(&s.entry.id)
-                        .map(|(_, c)| c.clone());
-                    let c = match cached {
-                        Some(c) => c,
-                        None => {
-                            let c = s.pan.counts().unwrap_or_default();
-                            crate::locked(&d2.counts_cache)
-                                .insert(s.entry.id.clone(), (std::time::Instant::now(), c.clone()));
-                            c
-                        }
-                    };
-                    StoreCountsOut {
-                        store: s.entry.id.clone(),
-                        images: c.images,
-                        thumbnails: c.thumbnails,
-                        captions: c.captions,
-                        embeddings: c.embeddings,
-                        poses: c.poses,
-                        regions: c.regions,
-                        depths: c.depths,
-                        faces: c.faces,
-                    }
+        let cache = crate::locked(&d.counts_cache);
+        d.stores
+            .iter()
+            .filter_map(|s| {
+                let (_, c) = cache.get(&s.entry.id)?;
+                Some(StoreCountsOut {
+                    store: s.entry.id.clone(),
+                    images: c.images,
+                    thumbnails: c.thumbnails,
+                    captions: c.captions,
+                    embeddings: c.embeddings,
+                    poses: c.poses,
+                    regions: c.regions,
+                    depths: c.depths,
+                    faces: c.faces,
                 })
-                .collect()
-        })
-        .await
-        .unwrap_or_default()
+            })
+            .collect()
     };
     Json(HealthResponse {
         ok: true,
@@ -564,6 +568,12 @@ async fn health(State(d): State<Shared>) -> Json<HealthResponse> {
             .model_calls
             .load(std::sync::atomic::Ordering::Relaxed),
         counts,
+        started_at: d
+            .started_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        last2h: d.telemetry.last2h(super::telemetry::now_secs()),
+        last_completed_at: d.telemetry.last_completed_at(),
+        upstream_last_answer: d.telemetry.upstream_last_answer(),
     })
 }
 

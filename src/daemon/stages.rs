@@ -483,6 +483,18 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         // One line in the model-call log per call that reached the client.
         let log_call = |outcome: &str, error: Option<&str>| {
             if let Some(m) = &meta {
+                let now = super::telemetry::now_secs();
+                // A busy answer is the server working, not a call that
+                // failed: it shows as the last answer and is not counted.
+                if outcome != "busy" {
+                    d.telemetry.record(stage, outcome == "recorded", m.latency_ms, now);
+                }
+                let answered = matches!(m.status, Some(s) if (200..300).contains(&s));
+                let detail = match m.status {
+                    Some(s) => format!("{stage}: {s}"),
+                    None => format!("{stage}: no answer"),
+                };
+                d.telemetry.upstream(answered, &detail, now);
                 d.calls.record(&CallLine {
                     time: CallLine::now(),
                     store: &store.entry.id,

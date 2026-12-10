@@ -15,6 +15,7 @@ pub mod calllog;
 pub mod client;
 pub mod config;
 pub mod flow;
+pub mod telemetry;
 pub mod http;
 pub mod identity;
 pub mod registry;
@@ -58,6 +59,10 @@ pub struct Daemon {
     /// (store id, media id, stage) → last failed attempt.
     pub attempts: Mutex<HashMap<(String, String, String), Attempt>>,
     pub started: Instant,
+    /// The same moment on the wall clock, for `startedAt` in a health answer.
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    /// Model calls of the last two hours, for a health answer.
+    pub telemetry: telemetry::Telemetry,
     /// Since this process started — what `pand status` reports, so anyone
     /// can see at a glance whether the thing that makes model calls is
     /// making them (Rob, 2026-09-04).
@@ -151,6 +156,8 @@ impl Daemon {
             stage_hold: Mutex::new(HashMap::new()),
             gates: Mutex::new(HashMap::new()),
             started: Instant::now(),
+            started_at: chrono::Utc::now(),
+            telemetry: telemetry::Telemetry::default(),
         })
     }
 
