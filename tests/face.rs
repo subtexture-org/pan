@@ -355,7 +355,10 @@ fn a_torn_face_index_is_reported_with_its_path_and_rebuilt_from_the_vectors_on_d
     assert_eq!(r.vectors, 2, "A's face and C's matching one: {r:?}");
     assert_eq!(r.missing, 1, "{r:?}");
     assert_eq!(r.missing_sample, vec![gone_rel.clone()]);
-    assert_eq!(store.stored_vector(&fa, MODEL).unwrap().unwrap(), va, "A's vector is back from its .npy");
+    // Face vectors have length one, so the rebuilt file keeps them in
+    // 16-bit floats: the numbers come back as close as those can hold.
+    let back = store.stored_vector(&fa, MODEL).unwrap().unwrap();
+    assert!(back.iter().zip(&va).all(|(b, a)| (b - a).abs() < 1e-3), "A's vector is back from its .npy");
     assert!(store.contains_id(&same, MODEL));
     assert!(!store.contains_id(&reversed, MODEL), "the face without a file stays out");
     let hits = store.search("", &va, 5, MODEL, Some(&fa)).unwrap();
