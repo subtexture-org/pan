@@ -178,15 +178,16 @@ pub async fn run(d: Arc<Daemon>) {
         });
     }
     {
-        // Save changed vector indexes every FLUSH_INTERVAL (see there for
-        // why not per write). The stop path saves once more on the way out.
+        // Every FLUSH_INTERVAL, write the index files that are due. New
+        // vectors are kept by each index's journal in between, so a file is
+        // written only now and then. The stop path saves all once more.
         let d = d.clone();
         loops.spawn(async move {
             loop {
                 tokio::time::sleep(FLUSH_INTERVAL).await;
                 for store in d.stores.clone() {
                     let s = store.clone();
-                    match tokio::task::spawn_blocking(move || s.pan.flush()).await {
+                    match tokio::task::spawn_blocking(move || s.pan.flush_due()).await {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
                             tracing::error!(store = %store.entry.id, "saving vector indexes failed: {e:#}")
@@ -340,14 +341,9 @@ pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
 /// another store is waiting for a turn.
 pub const REFILL_FOR: Duration = Duration::from_secs(600);
 
-/// How often a changed vector index is saved to disk. A save rewrites the
-/// index's whole file (hundreds of megabytes for a few hundred thousand
-/// vectors), so saving after every write would keep the disk writing
-/// flat out and hold a stage to about one image a second against a model
-/// answering in a fraction of that. Thirty seconds
-/// bounds what a kill between saves can lose from the index to thirty
-/// seconds of vectors, every one still on disk as its `.npy` and in the
-/// graph, which `POST /stores/{id}/indexes/{name}/rebuild` puts back.
+/// How often the index files that are due are written, and how often each
+/// index's journal is handed to the disk for keeping. A new vector is in
+/// the journal at once, so this bounds only what a power loss can take.
 pub const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 
 /// How long a whole stage waits after a call failed before reaching the model
