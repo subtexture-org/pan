@@ -1,10 +1,20 @@
-//! pand configuration — ONE file, `~/.config/pan/config.yml`, no switches.
+//! pand configuration: one file, no switches.
 //!
-//! What it declares: the list of store directories this
-//! machine's one pand manages, which of them is the default, and the model
-//! endpoints pand calls. A missing file means one standalone store at
-//! `~/.pan` and no models — pand still runs, stores still land, the model
-//! stages simply report "off".
+//! What it declares: the store folders this machine's one pand manages,
+//! which of them is the default, and the model endpoints pand calls. A
+//! missing file means one standalone store at `~/.pan` and no models: pand
+//! still runs, stores still land, the model stages simply report "off".
+//!
+//! Where the file is, first one found ([`config_file`]):
+//!
+//! 1. `pan/config.toml` in the Subtexture configuration folder, when the
+//!    machine has one: Pan as part of the stack.
+//! 2. `~/.config/pan/config.toml`: Pan installed alone.
+//! 3. `~/.config/pan/config.yml`: the older YAML file, still read.
+//!
+//! TOML and YAML carry the same keys. On a Subtexture machine the stores
+//! need not be listed at all: every repo in the shared `stores.toml` that
+//! already holds a `.pan` folder is served ([`registered_stores`]).
 //!
 //! `deny_unknown_fields`: a mistyped key is a loud error at start, never a
 //! silently-ignored line.
@@ -183,10 +193,83 @@ pub struct DaemonConfig {
     pub trash_keep_days: u32,
 }
 
+/// Pan's own folder, `~/.config/pan`: the standalone config file, the
+/// model-call logs and the copy of the ontology.
 pub fn config_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(|h| PathBuf::from(h).join(".config").join("pan"))
         .unwrap_or_else(|| PathBuf::from(".config/pan"))
+}
+
+/// The config file pand reads: the first of the three places that holds
+/// one. With none anywhere, the place a new one belongs: the Subtexture
+/// folder on a machine that has one, Pan's own folder otherwise.
+pub fn config_file() -> PathBuf {
+    let paths = tessera::SubtexturePaths::from_env().ok();
+    config_file_among(paths.as_ref(), &config_dir())
+}
+
+fn config_file_among(paths: Option<&tessera::SubtexturePaths>, own: &Path) -> PathBuf {
+    let shared = paths
+        .filter(|p| p.is_subtexture_installed())
+        .map(|p| p.subtexture_app_config_file("pan"));
+    let candidates = [shared.clone(), Some(own.join("config.toml")), Some(own.join("config.yml"))];
+    candidates
+        .iter()
+        .flatten()
+        .find(|f| f.exists())
+        .cloned()
+        .unwrap_or_else(|| shared.unwrap_or_else(|| own.join("config.toml")))
+}
+
+/// The repos in the machine's shared store registry that hold a Pan store.
+///
+/// The registry lists every repo any tool of the stack serves, and most of
+/// them have no media. A repo is Pan's when it already has a `.pan` folder,
+/// so pand never starts a store in a repo that did not ask for one; a new
+/// store is started by listing its folder under `stores` once.
+pub fn registered_stores(registry: &Path) -> Vec<PathBuf> {
+    #[derive(Deserialize)]
+    struct Registry {
+        #[serde(default)]
+        stores: Vec<Registered>,
+    }
+    #[derive(Deserialize)]
+    struct Registered {
+        path: PathBuf,
+    }
+    let Ok(raw) = std::fs::read_to_string(registry) else {
+        return Vec::new();
+    };
+    match toml::from_str::<Registry>(&raw) {
+        Ok(r) => r
+            .stores
+            .into_iter()
+            .map(|s| expand_home(&s.path))
+            .filter(|p| p.join(".pan").is_dir())
+            .collect(),
+        Err(e) => {
+            tracing::warn!(file = %registry.display(), error = %e, "the shared store registry could not be read; serving only the stores the config lists");
+            Vec::new()
+        }
+    }
+}
+
+/// Read a config file's text as its keys: TOML for a `.toml` file, YAML for
+/// any other.
+fn parse_config(path: &Path, raw: &str) -> Result<ConfigYml> {
+    if path.extension().is_some_and(|e| e == "toml") {
+        toml::from_str(raw).with_context(|| format!("parse {}", path.display()))
+    } else {
+        serde_yaml::from_str(raw).with_context(|| format!("parse {}", path.display()))
+    }
+}
+
+/// A YAML config file's text as the same settings in TOML. Comments are not
+/// carried over.
+pub fn yaml_as_toml(raw: &str) -> Result<String> {
+    let value: toml::Value = serde_yaml::from_str(raw).context("read the YAML")?;
+    toml::to_string_pretty(&value).context("write it as TOML")
 }
 
 pub fn default_store_dir() -> PathBuf {
@@ -338,7 +421,17 @@ impl DaemonConfig {
     }
 
     pub fn load() -> Result<Self> {
-        Self::load_from(&config_dir().join("config.yml"))
+        let mut cfg = Self::load_from(&config_file())?;
+        // The shared registry's Pan stores, after the ones the file lists.
+        if let Ok(paths) = tessera::SubtexturePaths::from_env() {
+            for store in registered_stores(&paths.stores_registry_file()) {
+                let listed = |p: &PathBuf| p.canonicalize().ok() == store.canonicalize().ok();
+                if !cfg.stores.iter().any(listed) {
+                    cfg.stores.push(store);
+                }
+            }
+        }
+        Ok(cfg)
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -356,7 +449,7 @@ impl DaemonConfig {
         let yml: ConfigYml = if path.exists() {
             let raw = std::fs::read_to_string(path)
                 .with_context(|| format!("read {}", path.display()))?;
-            serde_yaml::from_str(&raw).with_context(|| format!("parse {}", path.display()))?
+            parse_config(path, &raw)?
         } else {
             ConfigYml::default()
         };
@@ -539,6 +632,72 @@ mod tests {
         assert!(cfg.models["caption"].adaptive);
         assert!(!cfg.models["embed"].adaptive);
         assert_eq!(cfg.port, DEFAULT_PORT);
+    }
+
+    /// The same settings written as TOML load to the same config.
+    #[test]
+    fn the_example_as_toml_loads_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let yml = dir.path().join("config.yml");
+        std::fs::write(&yml, include_str!("../../config.example.yml")).unwrap();
+        let toml = dir.path().join("config.toml");
+        std::fs::write(&toml, yaml_as_toml(include_str!("../../config.example.yml")).unwrap()).unwrap();
+        let (a, b) = (DaemonConfig::load_from(&yml).unwrap(), DaemonConfig::load_from(&toml).unwrap());
+        assert_eq!(a.models, b.models);
+        assert_eq!((a.stores, a.default, a.port), (b.stores, b.default, b.port));
+    }
+
+    /// A mistyped key in a TOML file stops the start, as in YAML.
+    #[test]
+    fn an_unknown_key_in_toml_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        std::fs::write(&p, "prot = 7402\n").unwrap();
+        let why = format!("{:#}", DaemonConfig::load_from(&p).unwrap_err());
+        assert!(why.contains("prot"), "{why}");
+    }
+
+    #[test]
+    fn the_config_file_is_the_first_found_of_the_three_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let shared_dir = dir.path().join(".config/subtexture");
+        let paths = tessera::SubtexturePaths::for_home(dir.path())
+            .with_xdg_config(dir.path().join(".config"));
+        // Nothing anywhere, no Subtexture folder: Pan's own TOML.
+        assert_eq!(config_file_among(Some(&paths), &own), own.join("config.toml"));
+        // The older YAML file alone is still read.
+        std::fs::write(own.join("config.yml"), "").unwrap();
+        assert_eq!(config_file_among(Some(&paths), &own), own.join("config.yml"));
+        // Pan's own TOML comes before it.
+        std::fs::write(own.join("config.toml"), "").unwrap();
+        assert_eq!(config_file_among(Some(&paths), &own), own.join("config.toml"));
+        // A Subtexture folder with no Pan file in it changes nothing.
+        std::fs::create_dir_all(shared_dir.join("pan")).unwrap();
+        std::fs::write(shared_dir.join("stores.toml"), "").unwrap();
+        assert_eq!(config_file_among(Some(&paths), &own), own.join("config.toml"));
+        // Its Pan file comes first of all.
+        std::fs::write(shared_dir.join("pan/config.toml"), "").unwrap();
+        assert_eq!(config_file_among(Some(&paths), &own), shared_dir.join("pan/config.toml"));
+    }
+
+    /// Of the repos the shared registry lists, only those that already hold
+    /// a Pan store are served.
+    #[test]
+    fn only_registered_repos_with_a_pan_folder_are_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let (with, without) = (dir.path().join("with"), dir.path().join("without"));
+        std::fs::create_dir_all(with.join(".pan")).unwrap();
+        std::fs::create_dir_all(&without).unwrap();
+        let registry = dir.path().join("stores.toml");
+        std::fs::write(
+            &registry,
+            format!("[[stores]]\npath = {:?}\n\n[[stores]]\npath = {:?}\n", with, without),
+        )
+        .unwrap();
+        assert_eq!(registered_stores(&registry), vec![with]);
+        assert!(registered_stores(&dir.path().join("absent.toml")).is_empty());
     }
 
     #[test]

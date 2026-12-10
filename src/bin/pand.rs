@@ -57,8 +57,28 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["status"] => status(),
+        ["daemon", "run"] => {
+            refuse_if_already_running();
+            serve()
+        }
+        ["daemon", "start"] => start_detached(),
+        ["daemon", "stop"] => {
+            stop_all();
+            Ok(())
+        }
+        ["daemon", "restart"] => {
+            stop_all();
+            start_detached()
+        }
+        ["daemon", "status"] => status(),
+        ["daemon", "status", "--json"] => status_json(),
         ["check-config"] => check_config(None),
         ["check-config", file] => check_config(Some(file)),
+        ["config-toml", file] => {
+            let raw = std::fs::read_to_string(file)?;
+            print!("{}", pan::daemon::config::yaml_as_toml(&raw)?);
+            Ok(())
+        }
         ["move-addresses", store] => move_addresses(store),
         ["rename-property", store, from, to] => rename_property(store, from, to),
         ["help"] | ["--help"] | ["-h"] => {
@@ -112,6 +132,16 @@ fn help() -> String {
                Stop every pand on this machine and start nothing. Takes nothing.\n      \
                Use it before `pand move-addresses`, or to take every store offline.\n\
          \n  \
+           pand daemon run | start | stop | restart | status [--json]\n      \
+               The same five verbs every daemon of the Subtexture stack takes.\n      \
+               `run` is `pand` alone: in this terminal, until ctrl-c.\n      \
+               `start` starts pand in the background and returns once it answers;\n      \
+               when one is already answering it does nothing.\n      \
+               `stop` is `pand stop`. `restart` stops every pand, then starts one in\n      \
+               the background. `status` is `pand status`; with --json it prints the\n      \
+               health answer as JSON and exits 1 when no pand answers.\n      \
+               `pan daemon ...` does the same.\n\
+         \n  \
            pand status\n      \
                Say whether a pand is running, its version, how long it has been up, and\n      \
                for each store how many images it holds and how far each model stage has\n      \
@@ -126,6 +156,13 @@ fn help() -> String {
                [file] is the path of a config file to check; without it, the config\n      \
                file named above is checked.\n      \
                Use it after editing the config and before `pand restart`.\n\
+         \n  \
+           pand config-toml <file>\n      \
+               Print a YAML config file as the same settings in TOML. Changes nothing.\n      \
+               Comments are not carried over. Use it once, to move from config.yml to\n      \
+               config.toml: save the output as config.toml in the same folder (or in\n      \
+               the Subtexture folder, pan/config.toml), check it with\n      \
+               `pand check-config <that file>`, then move config.yml away.\n\
          \n  \
            pand rename-property <org/store> <from> <to>\n      \
                Give one of Pan's properties its new name in everything one store holds:\n      \
@@ -159,7 +196,7 @@ fn help() -> String {
          The command for working with what is inside a store (putting images in, queries,\n\
          sets, the trash) is `pan`, which talks to a running pand. Run `pan` alone for its help.",
         version = env!("CARGO_PKG_VERSION"),
-        config = pan::daemon::config::config_dir().join("config.yml").display()
+        config = pan::daemon::config::config_file().display()
     )
 }
 
@@ -262,6 +299,91 @@ fn serve() -> Result<()> {
 
 /// Is pand running, and is it making model calls? Plain words, exit 0 when it
 /// is running and answering, 1 otherwise — so a script can ask too.
+/// What pand's health route answers, or None when no pand answers.
+fn health() -> Option<serde_json::Value> {
+    let cfg = pan::daemon::config::DaemonConfig::load().ok()?;
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok()?
+        .get(format!("{}/pan/health", cfg.base_url()))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json::<serde_json::Value>())
+        .ok()
+}
+
+/// `pand daemon status --json`: the health answer as it is, for a program to
+/// read. Exits 1 with `{"running": false}` when no pand answers.
+fn status_json() -> Result<()> {
+    match health() {
+        Some(h) => {
+            println!("{}", serde_json::to_string_pretty(&h)?);
+            Ok(())
+        }
+        None => {
+            println!("{{\"running\": false}}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// How long `pand daemon start` waits for the new pand to answer. Opening a
+/// large store takes a while, and pand answers only once every store is open.
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Where a detached pand's terminal output goes: the stack's log folder on a
+/// Subtexture machine, Pan's own otherwise. pand's log proper is written by
+/// pand itself; this file catches what a crash prints.
+fn detached_output_file() -> std::path::PathBuf {
+    match tessera::SubtexturePaths::from_env() {
+        Ok(paths) if paths.is_subtexture_installed() => paths.log_file("pand"),
+        _ => pan::daemon::config::config_dir().join("logs").join("pand.out"),
+    }
+}
+
+/// `pand daemon start`: start pand in the background and return once it
+/// answers. Does nothing when one is already answering.
+fn start_detached() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    if let Some(h) = health() {
+        println!("pand is already running (pid {})", h["pid"].as_u64().unwrap_or(0));
+        return Ok(());
+    }
+    refuse_if_already_running();
+    let out_path = detached_output_file();
+    if let Some(dir) = out_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let out = std::fs::OpenOptions::new().create(true).append(true).open(&out_path)?;
+    // Its own process group, so closing this terminal does not take it down.
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .process_group(0)
+        .spawn()?;
+    let began = std::time::Instant::now();
+    while began.elapsed() < START_WAIT {
+        if let Some(h) = health() {
+            println!("pand started (pid {})", h["pid"].as_u64().unwrap_or(0));
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            eprintln!("pand stopped while starting ({status}). What it printed is in {}", out_path.display());
+            std::process::exit(1);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    eprintln!(
+        "pand has not answered after {} seconds. It is still starting (pid {}); what it prints is in {}",
+        START_WAIT.as_secs(),
+        child.id(),
+        out_path.display()
+    );
+    std::process::exit(1);
+}
+
 fn status() -> Result<()> {
     let cfg = pan::daemon::config::DaemonConfig::load()?;
     let url = format!("{}/pan/health", cfg.base_url());
@@ -432,10 +554,11 @@ extern "C" {
 /// a candidate written anywhere checks the same as the live file would.
 /// Prints what passed and exits 0, or the loader's own message and exits 1.
 fn check_config(file: Option<&str>) -> Result<()> {
-    let dir = pan::daemon::config::config_dir();
+    let live = pan::daemon::config::config_file();
+    let dir = live.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     let path = match file {
         Some(f) => std::path::PathBuf::from(f),
-        None => dir.join("config.yml"),
+        None => live.clone(),
     };
     if !path.exists() {
         eprintln!("{}: no such file", path.display());

@@ -36,9 +36,11 @@ cargo install --path . --locked     # installs pand and pan
 
 ## Configure
 
-`pand` reads one file, `~/.config/pan/config.yml`. With no file it serves one
-store at `~/.pan` and calls no models, which is enough to store, tag and
-query media.
+`pand` reads one file: `~/.config/pan/config.toml`, or the older
+`~/.config/pan/config.yml`. Both carry the same keys. With no file it serves
+one store at `~/.pan` and calls no models, which is enough to store, tag and
+query media. On a machine with the Subtexture stack the file is
+`~/.config/subtexture/pan/config.toml`; `pand help` names the file in use.
 
 To start from the example:
 
@@ -88,6 +90,10 @@ pand            # start in this terminal; refuses if a pand is already running
 pand status     # is it running, and how far has each stage got
 pand stop       # stop it
 pand help       # every pand command
+
+pand daemon start     # or: start in the background, return once it answers
+pand daemon restart   # stop every pand, start one in the background
+pand daemon status --json
 ```
 
 `pand` runs in the foreground and stops with ctrl-c. Its log is printed in

@@ -40,8 +40,10 @@ You need a Rust toolchain. Storing video also needs `ffmpeg` on the `PATH`.
 | `pand restart` | Stop every `pand` on this machine, then start in this terminal. Each running `pand` is asked to stop and given five seconds before it is killed. Use it after installing a new build or changing the config. |
 | `pand start` | Exactly the same as `pand restart`. |
 | `pand stop` | Stop every `pand` on this machine and start nothing. |
+| `pand daemon run`, `start`, `stop`, `restart`, `status [--json]` | The five verbs every daemon of the Subtexture stack takes. `run` is `pand` alone. `start` runs `pand` in the background and returns once it answers; if one is already answering it does nothing. `restart` stops every `pand`, then starts one in the background. `status --json` prints the health answer as JSON and exits 1 when no `pand` answers. `pan daemon …` does the same. |
+| `pand config-toml <file>` | Print a YAML config file as the same settings in TOML. Comments are not carried over. |
 | `pand status` | Say whether a `pand` is running, its version, how long it has been up, and for each store how many images it holds and how far each stage has got. Exits 0 when `pand` is answering, 1 otherwise. |
-| `pand check-config [file]` | Read a config file and say whether `pand` would accept it. Changes nothing and works whether or not `pand` is running. Without `[file]` it checks `~/.config/pan/config.yml`. |
+| `pand check-config [file]` | Read a config file and say whether `pand` would accept it. Changes nothing and works whether or not `pand` is running. Without `[file]` it checks the config file `pand` would read. |
 | `pand rename-property <org/store> <from> <to>` | Rename one of Pan's own properties in everything one store holds. See [Maintenance](#maintenance). |
 | `pand move-addresses <org/store>` | Rewrite one store's addresses to begin with its squad and user. See [Maintenance](#maintenance). |
 | `pand help` | Print every command. `pand --help` and `pand -h` do the same. |
@@ -206,8 +208,8 @@ on its own.
 
 | File | Scope | What it is for |
 |---|---|---|
-| `~/.config/pan/config.yml` | this machine | the daemon: port, the stores it serves, the media volume, model endpoints, retention |
-| `~/.config/pan/prompts/<name>` | this machine | prompt text, one plain-text file per prompt; the config names the file |
+| the config file (below) | this machine | the daemon: port, the stores it serves, the media volume, model endpoints, retention |
+| `prompts/<name>` beside the config file | this machine | prompt text, one plain-text file per prompt; the config names the file |
 | `~/.config/pan/logs/calls/YYYY-MM-DD.jsonl` | this machine | the model-call log: one JSON line per call, by local day |
 | `~/.config/pan/ontology/pan.ttl` | this machine | the ontology the running `pand` was built with, rewritten at every start; read it, do not edit it |
 | `~/.config/pan/ontology/subtexture.ttl` | this machine | the base ontology `pan.ttl` stands on, written beside it |
@@ -215,7 +217,25 @@ on its own.
 | `<store>/pan.yml` | one store | the store's org and name |
 | `<store>/_ignore/` | one store | the graph, the vector indexes, the sets, the trash; never edited by hand |
 
-### The daemon file, `~/.config/pan/config.yml`
+### The daemon file
+
+`pand` reads one config file, the first of these that exists:
+
+1. `~/.config/subtexture/pan/config.toml`, on a machine that has the
+   Subtexture configuration folder: Pan as part of the stack.
+2. `~/.config/pan/config.toml`: Pan installed alone.
+3. `~/.config/pan/config.yml`: the older YAML file, still read.
+
+`pand help` names the file in use. TOML and YAML carry the same keys, and
+`pand config-toml <file>` prints a YAML file as TOML. The examples here are
+YAML; in TOML a stage is a table, `[models.caption]`, and the stores are
+`stores = ["~/.pan"]`.
+
+On a Subtexture machine the stores need not be listed. `pand` also serves
+every repo in the shared `~/.config/subtexture/stores.toml` that already
+holds a `.pan` folder. A repo with no `.pan` folder is left alone, so `pand`
+never starts a store in a repo that did not ask for one. To start a store in
+a new repo, list its folder under `stores` once.
 
 `config.example.yml` in the repository is a complete, commented example.
 

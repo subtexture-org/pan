@@ -57,6 +57,9 @@ fn usage() -> ! {
                the same as in `pan info`.\n  \
            pan stores\n      \
                List the stores pand serves, with the default marked.\n  \
+           pan daemon run | start | stop | restart | status [--json]\n      \
+               Start, stop or ask after pand itself. `start` runs it in the\n      \
+               background and returns once it answers. See `pand help`.\n  \
            pan set   <pan/Image/id> rating=4 isPicked=true isRejected=false\n      \
                Set fields on media already in the Pan; same keys as `pan put`.\n      \
                Numbers and true/false are typed, everything else is text. A\n      \
@@ -119,9 +122,7 @@ fn usage() -> ! {
                only pand knows: fetch through pand, do not look on disk.\n\n\
          pand must be running (start it with: pand). Config: {}",
         env!("CARGO_PKG_VERSION"),
-        pan::daemon::config::config_dir()
-            .join("config.yml")
-            .display()
+        pan::daemon::config::config_file().display()
     );
     std::process::exit(2);
 }
@@ -159,13 +160,7 @@ fn stored_query(c: &reqwest::blocking::Client, base: &str, rest: &[String]) -> R
     let (squad, username) = soul_names()?;
     let gitlexd = std::env::var("GITLEXD_URL").unwrap_or_else(|_| "http://127.0.0.1:7880".to_string());
     let soul = format!("{gitlexd}/git-lex/{squad}/{username}/query");
-    let token = std::process::Command::new("git")
-        .args(["lex", "identity", "token"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|t| !t.is_empty());
+    let token = own_token();
     let send = |r: reqwest::blocking::RequestBuilder| match &token {
         Some(t) => r.bearer_auth(t),
         None => r,
@@ -211,9 +206,30 @@ fn base() -> Result<String> {
     Ok(format!("{}/pan", pan::daemon::config::DaemonConfig::load()?.base_url()))
 }
 
+/// The token that says which soul is calling: the one git-lex mints for the
+/// soul this command runs in. None outside a soul, or with no git-lex.
+fn own_token() -> Option<String> {
+    std::process::Command::new("git")
+        .args(["lex", "identity", "token"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// The client every request to pand goes through. It carries the caller's
+/// token when there is one, so pand knows whose request it is; a machine in
+/// enforced mode answers nothing without it.
 fn client() -> reqwest::blocking::Client {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(value) = own_token().and_then(|t| reqwest::header::HeaderValue::from_str(&format!("Bearer {t}")).ok()) {
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
     reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
+        .default_headers(headers)
         .build()
         .expect("http client")
 }
@@ -331,6 +347,15 @@ fn main() -> Result<()> {
         Some((c, r)) => (c.as_str(), r.to_vec()),
         None => usage(),
     };
+    // `pan daemon <verb>` is `pand daemon <verb>`: the pand installed beside
+    // this pan, or the one on the PATH.
+    if cmd == "daemon" {
+        use std::os::unix::process::CommandExt;
+        let beside = std::env::current_exe().ok().map(|p| p.with_file_name("pand")).filter(|p| p.exists());
+        let pand = beside.unwrap_or_else(|| std::path::PathBuf::from("pand"));
+        let failed = std::process::Command::new(&pand).arg("daemon").args(&rest).exec();
+        bail!("could not run {}: {failed}", pand.display());
+    }
     let base = base()?;
     let c = client();
 
