@@ -5,11 +5,9 @@
 //!   - prefixed short forms ("copia:sceneMood")   → expanded via the prefix map
 //!   - bare names ("sceneMood")                   → expanded via the default prefix
 //!
-//! Carried from Pool's facts.rs with ONE deliberate change: resolution failures
-//! are LOUD. Pool silently skipped unresolvable predicates (the same
-//! silent-drop-on-name-mismatch disease as its allowlist gate — a typo made a
-//! fact vanish with zero feedback). Pan errors instead: a predicate that can't
-//! resolve fails the whole describe, and the caller hears about it.
+//! Resolution failures are LOUD. Silently skipping an unresolvable predicate
+//! would let a typo make a fact vanish with zero feedback, so a predicate that
+//! can't resolve fails the whole describe, and the caller hears about it.
 
 use anyhow::{anyhow, Result};
 use oxigraph::model::{Literal, NamedNode, Quad};
@@ -79,7 +77,7 @@ impl Facts {
     }
 }
 
-/// Expand a predicate name to a full IRI. Lifted verbatim from Pool.
+/// Expand a predicate name to a full IRI.
 pub fn resolve_predicate(
     pred: &str,
     prefixes: &HashMap<String, String>,

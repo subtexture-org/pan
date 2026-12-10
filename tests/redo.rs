@@ -1,6 +1,6 @@
 //! Redo one stage for one image: forget its result so the stage runs it
-//! again. Written on 2026-10-04 to re-embed six images after the text the
-//! embedding is built from changed.
+//! again, for instance to re-embed an image after the text the embedding
+//! is built from changed.
 
 use pan::Pan;
 
@@ -102,7 +102,7 @@ fn forgetting_a_stage_that_never_ran_is_a_no_op_and_a_bad_name_is_refused() {
     assert!(store.forget_enrichment(&put.id, "rating").is_err());
 }
 
-/// Two stages write vectorData (embed and dino, 2026-11-25): redoing one
+/// Two stages write vectorData (embed and dino): redoing one
 /// model's vector leaves the other model's record, files and index entry.
 #[test]
 fn forgetting_one_models_vector_keeps_the_other_models() {

@@ -17,7 +17,7 @@
 //!   pan imageset remove <pan/ImageSet/id> <pan/Image/id>
 //!
 //! `<org/store>` names a store the way `pan stores` lists it: a soul's is
-//! squad/username (`7r1pl3f0rc3/s3lk13`), a machine with no squad has
+//! squad/username (`mysquad/alice`), a machine with no squad has
 //! `default/default`; absent = pand's configured default. No flags.
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -30,7 +30,7 @@ fn usage() -> ! {
            pan put   [<org/store>] <file> [key=value …]\n      \
                Put an image or a video in the Pan. The file is sent as it is;\n      \
                <org/store> names the store the way `pan stores` lists it, for a\n      \
-               soul squad/username (7r1pl3f0rc3/s3lk13);\n      \
+               soul squad/username (mysquad/alice);\n      \
                without it the file lands in pand's default store. Each key=value\n      \
                sets one field on the new media once it is in, the same as\n      \
                `pan set`: the keys are the properties pan.ttl declares on an\n      \
@@ -152,8 +152,7 @@ fn soul_names() -> Result<(String, String)> {
 }
 
 /// `pan query ['<id>' [name=value …]]`: fetch a stored query from gitlexd,
-/// with its parameters put in, and run it here if it is a Pan query
-/// (goodlux, 2026-11-27).
+/// with its parameters put in, and run it here if it is a Pan query.
 fn stored_query(c: &reqwest::blocking::Client, base: &str, rest: &[String]) -> Result<()> {
     let (squad, username) = soul_names()?;
     let gitlexd = std::env::var("GITLEXD_URL").unwrap_or_else(|_| "http://127.0.0.1:7880".to_string());
@@ -236,9 +235,8 @@ fn media_type_for(path: &Path) -> &'static str {
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
         Some("png") => "image/png",
-        // Video (pan 0.1.1 shipped without these; selkie hit the refusal
-        // on the first clip, 2026-11-12). pand sniffs the ftyp box itself,
-        // so a wrong guess here is caught there with a clear message.
+        // Video. pand sniffs the ftyp box itself, so a wrong guess here is
+        // caught there with a clear message.
         Some("mp4") | Some("m4v") => "video/mp4",
         Some("mov") => "video/quicktime",
         _ => "application/octet-stream",
@@ -335,13 +333,13 @@ fn main() -> Result<()> {
     let c = client();
 
     match cmd {
-        // "put": put it in the Pan (goodlux, 2026-11-11). Not "store", which
-        // is what the folder and its graph are called.
+        // "put": put it in the Pan. Not "store", which is what the folder
+        // and its graph are called.
         "put" => {
             // Positional words are the store and the file; anything with an
             // `=` is a field to set once the file is in, the same key=value
-            // as `pan set` (goodlux, 2026-11-11: a generator that bypasses
-            // the render queue hands over a bare file and its prompt).
+            // as `pan set`, so a generator that bypasses the render queue
+            // can hand over a bare file and its prompt in one call.
             let (words, pairs): (Vec<&String>, Vec<&String>) =
                 rest.iter().partition(|a| !a.contains('='));
             let (user, file) = match words.as_slice() {
@@ -591,28 +589,27 @@ fn main() -> Result<()> {
             Ok(())
         }
         noun @ ("imageset" | "videoset") => {
-            // One block for both kinds (pan.ttl 0.4.26, goodlux 2026-11-12):
-            // the noun picks the routes.
+            // One block for both kinds: the noun picks the routes.
             let plural = format!("{noun}s");
             let Some((sub, args)) = rest.split_first() else {
                 usage()
             };
             match (sub.as_str(), args) {
                 ("create", args) => {
-                    // `create <id> "<description>"` names the set (goodlux,
-                    // 2026-11-13: the id IS the readable name, for both
-                    // kinds); `create "<description>"` alone takes a random
-                    // id. A store goes first: `create <org/store> <id> "<d>"`.
+                    // `create <id> "<description>"` names the set (the id
+                    // IS the readable name, for both kinds);
+                    // `create "<description>"` alone takes a random id.
+                    // A store goes first: `create <org/store> <id> "<d>"`.
                     let (user, id, description) = match args {
                         [d] => (None, None, d.clone()),
                         [id, d] => (None, Some(id.clone()), d.clone()),
                         [user, id, d] => (Some(user.clone()), Some(id.clone()), d.clone()),
                         _ => usage(),
                     };
-                    // Before 2026-11-13 the two-word form was `<org/store>
-                    // "<description>"`. A store's name in the id's place would
-                    // now make a set called `7r1pl3f0rc3/s3lk13`, which no set can be;
-                    // say so instead.
+                    // The two-word form is `<id> "<description>"`, never
+                    // `<org/store> "<description>"`. A store's name in the
+                    // id's place would make a set called `mysquad/alice`,
+                    // which no set can be; say so instead.
                     if let (None, Some(id)) = (&user, &id) {
                         let stores = check(c.get(format!("{base}/stores")).send().map_err(not_running)?)?;
                         let is_store = stores
@@ -674,7 +671,7 @@ fn main() -> Result<()> {
                 }
                 ("set", [set, pairs @ ..]) if !pairs.is_empty() => {
                     // createdDate=, title= and description=, the facts of a
-                    // set a person may change (goodlux, 2026-11-15, -16).
+                    // set a person may change.
                     let mut body = serde_json::Map::new();
                     for pair in pairs {
                         let Some((k, v)) = pair.split_once('=') else {
@@ -703,7 +700,7 @@ fn main() -> Result<()> {
                 ("delete", [set]) => {
                     // Irreversible, so it says what it is about to do and
                     // asks for the set id back before doing it. Piping the
-                    // id in works the same way (goodlux, 2026-11-12).
+                    // id in works the same way.
                     let shown = check(
                         c.get(format!("{base}/{plural}/{}", encode_id(set)))
                             .send()

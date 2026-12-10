@@ -102,7 +102,7 @@ fn one_face_run_lands_answer_vectors_records_graph_xmp_and_index() {
     let reply: serde_json::Value =
         serde_json::from_slice(&std::fs::read(store.layout.abs(&reply_rel)).unwrap()).unwrap();
     assert_eq!(reply["faces"].as_array().unwrap().len(), 2);
-    assert_eq!(reply["faces"][0]["age"], 29, "the guesses stay in the reply file");
+    assert_eq!(reply["faces"][0]["age"], 30, "the guesses stay in the reply file");
     let named = rows(
         &store,
         &format!("SELECT ?r WHERE {{ <{}> pan:{REF_LOCAL} ?d . ?d pan:modelReplyPath ?r }}", put.iri),
@@ -122,14 +122,14 @@ fn one_face_run_lands_answer_vectors_records_graph_xmp_and_index() {
     );
     assert_eq!(recs.len(), 2, "two Face records: {recs:?}");
     for r in &recs {
-        assert_eq!(r[1], "323.5,159.3,711.7,620.8");
-        assert_eq!(r[2], "0.8149");
-        assert_eq!(r[3], "476.5,335.5;647.5,364.1;579.3,446.2;442.2,472.7;624,497.3");
-        assert_eq!(r[4], "-1.08,18.82,11.37");
+        assert_eq!(r[1], "300,200,700,700");
+        assert_eq!(r[2], "0.9000");
+        assert_eq!(r[3], "400,400;600,400;500,500;420,600;580,600");
+        assert_eq!(r[4], "0,10,5");
         assert_eq!(r[6], "512");
         assert_eq!(r[7], MODEL);
         assert_eq!(r[8], "fp32-onnx-cpu");
-        assert_eq!(r[9], "katoptron");
+        assert_eq!(r[9], "face-server");
         // The vector file is named by the face, beside the record, and holds
         // the vector that is in the index under the face's id.
         let face_id = r[0].rsplit('/').next().unwrap().to_string();
@@ -264,7 +264,7 @@ fn the_face_vocabulary_is_declared_in_the_ontology() {
     ] {
         assert!(pan::PAN_ONTOLOGY_TTL.contains(decl), "missing in pan.ttl: {decl}");
     }
-    // bbox, score, vectorPath and dim are shared now: declared once, on Node.
+    // bbox, score, vectorPath and dim are shared: declared once, on Node.
     for shared in ["bbox", "score", "vectorPath", "dim"] {
         let decl = format!("\npan:{shared} a owl:DatatypeProperty");
         let at = pan::PAN_ONTOLOGY_TTL.find(&decl).unwrap();
@@ -273,13 +273,12 @@ fn the_face_vocabulary_is_declared_in_the_ontology() {
     }
 }
 
-/// 2026-11-10, goodlux's lUX store: a SIGTERM during a save cut the face
-/// index short, and every face write failed from then on with the index
-/// library's own words. The save is now two files written beside their
-/// targets and renamed into place, so a kill leaves the pair whole; a
-/// damaged file is reported with its path and the route that rebuilds it;
-/// and the rebuild puts every vector the graph names back from the `.npy`
-/// files, leaving out the ones whose file is gone and saying which.
+/// A kill during a save must not leave the face index unusable. The save
+/// is two files written beside their targets and renamed into place, so a
+/// kill leaves the pair whole; a damaged file is reported with its path and
+/// the route that rebuilds it; and the rebuild puts every vector the graph
+/// names back from the `.npy` files, leaving out the ones whose file is
+/// gone and saying which.
 #[test]
 fn a_torn_face_index_is_reported_with_its_path_and_rebuilt_from_the_vectors_on_disk() {
     let (dir, store) = open();
@@ -327,7 +326,7 @@ fn a_torn_face_index_is_reported_with_its_path_and_rebuilt_from_the_vectors_on_d
         .clone();
     drop(store);
 
-    // Cut the index file short, as the kill did, and leave a stale partial
+    // Cut the index file short, as a kill would, and leave a stale partial
     // from a save that never finished.
     let idx = index_dir.join("index.usearch");
     let len = std::fs::metadata(&idx).unwrap().len();

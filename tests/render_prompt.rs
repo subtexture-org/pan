@@ -36,7 +36,7 @@ fn open() -> (tempfile::TempDir, Pan) {
 fn render_prompt_is_declared_settable_on_an_image_and_a_video_and_reaches_the_file() {
     assert!(pan::settable_fields().iter().any(|f| f.local == "renderPrompt"));
     let (_dir, store) = open();
-    let prompt = "A 50mm medium shot of Kira celebrating a quiet summit moment with a cup of coffee";
+    let prompt = "A 50mm medium shot of a hiker celebrating a quiet summit moment with a cup of coffee";
 
     let img = store.put(&make_png(4, 4, 9), Some("image/png")).unwrap();
     store

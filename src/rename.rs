@@ -2,9 +2,9 @@
 //!
 //! A property has one name. When pan.ttl gives a property a new name, the
 //! data written under the old one is rewritten to the new one, everywhere it
-//! is kept, and nothing reads the old name afterwards. Written for
-//! `pan:model` becoming `pan:enrichmentModel` (goodlux, 2026-11-22: "model"
-//! alone also means the model that speaks, elsewhere in the stack).
+//! is kept, and nothing reads the old name afterwards. The first use is
+//! `pan:model` becoming `pan:enrichmentModel`: "model" alone also means the
+//! model that speaks, elsewhere in the stack.
 //!
 //! What holds a property's name, and so what is rewritten:
 //!

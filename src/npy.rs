@@ -1,6 +1,6 @@
 //! Minimal numpy `.npy` reader/writer for L2-normalized float32 1-D vectors.
 //!
-//! Lifted intact from Pool (`pool/src/npy.rs`) — the proven sidecar codec.
+//! The sidecar codec.
 //! Sidecar vectors are saved with `np.save(path, vec)` where vec is `float32`,
 //! L2-normalized, 1-D. We only handle that exact case — no broadcasting, no
 //! fortran order, no object arrays.

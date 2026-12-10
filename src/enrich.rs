@@ -1,4 +1,4 @@
-//! Enrichment records — the two-layer model (Rob, 2026-08-25).
+//! Enrichment records — the two-layer model.
 //!
 //! Bulk model output does not ride inside the image. Each enricher writes a
 //! DATA FILE beside the blob; the image's XMP carries one [`EnrichmentRef`]
@@ -6,17 +6,15 @@
 //!
 //! - the image stays light and readable in any viewer, and
 //! - the image still knows, from its own bytes, exactly what exists for it and
-//!   where. Nothing is left to filesystem convention (the failure that made
-//!   Pool's masks silently unfindable: a missing file and a never-run detector
-//!   looked identical).
+//!   where. Nothing is left to filesystem convention, under which a missing
+//!   file and a never-run detector look identical.
 //!
 //! A data file is N-Quads, `.nq` — the same quads the graph holds, written
 //! standalone, each naming Pan's graph in its fourth column. It opens with the REFERENCE node (the same `<pan/Enrichment/id>`
 //! the image's XMP names) linking each record with `pan:item`, and every
 //! record inside is a first-class node with its own assigned id and its own
 //! `https://repolex.ai/pan/<Class>/<id>` IRI. The image links only to the
-//! reference; records are reached through it (goodlux, 2026-09-16, option B
-//! of the record-link question). Loading a file into the graph is therefore
+//! reference; records are reached through it. Loading a file into the graph is therefore
 //! just parsing it; there is no translation layer anywhere.
 
 use anyhow::{anyhow, Context, Result};
@@ -81,13 +79,13 @@ pub struct EnrichmentRef {
     /// Path relative to the store's media root.
     pub path: String,
     /// `pan:count` — how many regions the file holds. Only a regionData
-    /// reference (typed pan:RegionData) carries it (goodlux, 2026-09-16);
+    /// reference (typed pan:RegionData) carries it;
     /// caption, vector and pose references carry none.
     pub count: Option<usize>,
     /// `pan:producedDate` — RFC3339, system local time.
     pub produced_date: String,
     /// `pan:modelReplyPath` — the model server's own answer, saved whole beside
-    /// the record, relative to the store's media root (goodlux, 2026-09-19).
+    /// the record, relative to the store's media root.
     /// Absent when the stage saves no such file.
     pub model_reply_path: Option<String>,
     /// What Pan asked the segmentation node for. Only a regionData reference
@@ -95,8 +93,8 @@ pub struct EnrichmentRef {
     pub request: Option<SegmentRequest>,
 }
 
-/// The segmentation call Pan made, kept with its answer (goodlux,
-/// 2026-09-19). A noun that found nothing leaves no region, so without this an
+/// The segmentation call Pan made, kept with its answer. A noun that
+/// found nothing leaves no region, so without this an
 /// image with no person region could not say whether Pan asked for one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SegmentRequest {
@@ -142,7 +140,7 @@ impl EnrichmentRef {
 }
 
 /// Author a standalone data file: N-Quads, one statement per line, every
-/// line naming Pan's graph in its fourth column (goodlux, 2026-09-18). The
+/// line naming Pan's graph in its fourth column. The
 /// statements are the reference node linked to each record with `pan:item`,
 /// then each record in full — exactly the quads [`record_quads`] hands the
 /// store, serialized, so a file and the graph cannot disagree.
@@ -275,8 +273,8 @@ pub fn ref_quads(addr: &Addresses, image_iri: &str, ref_local: &str, r: &Enrichm
 }
 
 /// `<node> pan:id <node>` — the identity, an IRI pointing at the Thing
-/// itself. Spelled pan: in the graph exactly as in the file (goodlux,
-/// 2026-09-17: every fact Pan writes is pan:); pan:id is the universal id by
+/// itself. Spelled pan: in the graph exactly as in the file (every fact
+/// Pan writes is pan:); pan:id is the universal id by
 /// owl:equivalentProperty in pan.ttl, so a git-lex or subtexture query still
 /// finds it. Every Pan node carries one.
 pub fn self_id_quad(addr: &Addresses, node: &NamedNode) -> Result<Quad> {
@@ -414,7 +412,7 @@ mod tests {
     }
 
     /// A pose file is counted by reading it; its reference is a plain
-    /// Enrichment with no count (goodlux, 2026-09-16).
+    /// Enrichment with no count.
     #[test]
     fn pose_reference_is_plain_and_carries_no_count() {
         let r = EnrichmentRef::new("rtmw-x-l", "image/pose/2026/09/16/abc.xml", Some(2));
@@ -433,8 +431,8 @@ mod tests {
     }
 
     /// A caption or vector reference names one file holding one answer;
-    /// pan:count is written only for region and pose references
-    /// (goodlux, 2026-09-16), so it must be absent here.
+    /// pan:count is written only for a region reference,
+    /// so it must be absent here.
     #[test]
     fn caption_reference_carries_no_count() {
         let r = EnrichmentRef::new("qwen/qwen3.8-27b", "image/caption/2026/09/16/abc.xml", None);

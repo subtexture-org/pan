@@ -1,7 +1,7 @@
 //! PNG chunk surgery — replace ONE chunk, copy every other byte unchanged.
 //!
-//! Pan writes its XMP into the image (Rob, 2026-09-03: standard RDF-in-XMP,
-//! nothing invented) and NEVER strips what was already there. So the file is
+//! Pan writes its XMP into the image (standard RDF-in-XMP, nothing
+//! invented) and NEVER strips what was already there. So the file is
 //! not decoded and re-encoded: every chunk the producer wrote — IHDR, IDAT,
 //! sdapi's `parameters` tEXt, eXIf, iCCP, anything — is copied byte-for-byte,
 //! and only the `XML:com.adobe.xmp` text chunk is replaced (or added, before

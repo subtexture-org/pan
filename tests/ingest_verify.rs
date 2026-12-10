@@ -1,8 +1,7 @@
-//! Ingest confirms what a file is before it does anything else (goodlux,
-//! 2026-09-21). The format comes from the bytes, an image is decoded in
-//! full, and a file that will not decode is refused with nothing stored.
-//! What Pan records as the type is what it verified, never the sender's
-//! label.
+//! Ingest confirms what a file is before it does anything else. The format
+//! comes from the bytes, an image is decoded in full, and a file that will
+//! not decode is refused with nothing stored. What Pan records as the type
+//! is what it verified, never the sender's label.
 
 use pan::Pan;
 
@@ -62,7 +61,7 @@ fn media_type_of(store: &Pan, id: &str) -> String {
 #[test]
 fn a_file_that_starts_like_a_png_and_will_not_decode_is_refused_and_nothing_is_kept() {
     let (_dir, store) = open();
-    // A true PNG signature, then nonsense: the old check passed this.
+    // A true PNG signature, then nonsense: a signature check alone passes this.
     let mut broken = png()[..8].to_vec();
     broken.extend_from_slice(&[0u8; 400]);
     let err = store.put(&broken, Some("image/png")).unwrap_err();

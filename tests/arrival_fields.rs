@@ -1,6 +1,5 @@
-//! What pand keeps from an arriving file's pan: statements (goodlux,
-//! 2026-09-22 and 2026-09-24, for the Pool migration, issues #66 and #69):
-//! `pan:mediaCreatedDate`, checked as an RFC3339 date with a zone, and
+//! What pand keeps from an arriving file's pan: statements (issues #66 and
+//! #69): `pan:mediaCreatedDate`, checked as an RFC3339 date with a zone, and
 //! `pan:relatedToId <pan/ImageSet/id>`, which makes the set when it does not
 //! exist. Everything else pan: in the file still stays out.
 
@@ -58,7 +57,7 @@ fn media_created_date_from_the_file_lands_in_the_graph_and_the_file() {
     let png = png_with(
         1,
         "<pan:mediaCreatedDate>2026-09-21T17:00:01-07:00</pan:mediaCreatedDate>\n\
-         <pan:relatedToId>&lt;copia/Moment/4y8at4fdmkkt-2-2&gt;</pan:relatedToId>\n\
+         <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-2-2&gt;</pan:relatedToId>\n\
          <copia:origin>direct-prompt</copia:origin>\n\
          <pan:mediaPath>somewhere/else.png</pan:mediaPath>",
     );
@@ -76,7 +75,7 @@ fn media_created_date_from_the_file_lands_in_the_graph_and_the_file() {
     );
     assert_eq!(
         f[&format!("{P}relatedToId")],
-        vec!["https://repolex.ai/copia/Moment/4y8at4fdmkkt-2-2".to_string()]
+        vec!["https://repolex.ai/copia/Moment/abcd2345efgh-2-2".to_string()]
     );
     assert_eq!(
         f[&format!("{P}mediaPath")],
@@ -124,8 +123,8 @@ fn a_media_created_date_that_is_not_a_zoned_date_refuses_the_file() {
 fn an_arriving_image_makes_the_set_it_names_once() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_at(dir.path());
-    // A producer's long name, as the Pool's set names are.
-    let sid = "20260921-waking-room-french-maid-sylkie-blush-two-selkies-reverse-square";
+    // A producer's long name: a set id may run past 64 characters.
+    let sid = "20260921-example-set-with-a-long-descriptive-name-from-its-producer-square";
     assert!(sid.len() > 64);
     let field = format!("<pan:relatedToId>&lt;pan/ImageSet/{sid}&gt;</pan:relatedToId>");
     let first = store.put(&png_with(4, &field), Some("image/png")).unwrap();
@@ -179,10 +178,10 @@ fn a_set_name_pand_cannot_use_refuses_the_file_and_leaves_nothing() {
 
 #[test]
 fn render_request_date_from_the_file_lands_and_is_settable_and_checked_like_media_created_date() {
-    // pan.ttl 0.4.25 (goodlux, 2026-11-12): when the render was asked for is
-    // the producer's to say, in the file or as a field on put/set, and it is
-    // the join back to the conversation that asked. Checked like
-    // mediaCreatedDate: RFC3339 with a zone, at most one.
+    // pan.ttl 0.4.25: when the render was asked for is the producer's to
+    // say, in the file or as a field on put/set, and it is the join back to
+    // the conversation that asked. Checked like mediaCreatedDate: RFC3339
+    // with a zone, at most one.
     let dir = tempfile::tempdir().unwrap();
     let store = open_at(dir.path());
     let png = png_with(
@@ -206,7 +205,7 @@ fn render_request_date_from_the_file_lands_and_is_settable_and_checked_like_medi
     let packet = pan::xmp::read_xmp_packet_from_bytes(&bytes).unwrap().unwrap();
     assert_eq!(packet.matches("<pan:renderRequestDate>2026-11-12T09:15:00-08:00</pan:renderRequestDate>").count(), 1, "{packet}");
 
-    // A bare file with the date as a field: the Kira path.
+    // A bare file with the date as a field.
     let bare = store.put(&make_png(8, 8, 6), Some("image/png")).unwrap();
     store
         .set_fields(&bare.id, &[("renderRequestDate".into(), serde_json::json!("2026-11-12T08:00:00-08:00")), ("renderPrompt".into(), serde_json::json!("a cat"))])

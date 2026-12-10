@@ -1,4 +1,4 @@
-//! The trash (goodlux, 2026-11-17). Deleting a media object moves everything
+//! The trash. Deleting a media object moves everything
 //! that belongs to it out of the store, the file it arrived as included, and
 //! leaves it restorable for a while. Emptying the trash, or its age, is what
 //! removes it from disk.

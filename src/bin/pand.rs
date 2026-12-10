@@ -2,7 +2,7 @@
 //!
 //!   pand          run in the foreground; refuses if a pand is already up
 //!   pand restart  kill EVERY pand on this machine, then run in the foreground
-//!   pand start    the same as restart, kept because fingers remember it
+//!   pand start    the same as restart
 //!   pand stop     kill EVERY pand on this machine and exit
 //!   pand status   say whether one is running, and what it has been doing
 //!   pand check-config [file]
@@ -18,9 +18,8 @@
 //!
 //! The full text a person reads is `HELP` below; keep the two in step.
 //!
-//! There is no launchd job any more (Rob removed it, 2026-09-04): a terminal
-//! starts pand and owns it. `stop` still boots out the old label in case a
-//! plist ever comes back.
+//! pand has no launchd job: a terminal starts pand and owns it. `stop` still
+//! boots out the label below in case a plist with it is ever loaded.
 //!
 //! No flags. Everything else is in `~/.config/pan/config.yml` (stores,
 //! default, port, model endpoints); a missing file means one store at `~/.pan`
@@ -28,9 +27,9 @@
 //!
 //! "Every pand" means: the launchd job `ai.repolex.pand` is booted out so it
 //! cannot respawn, then every process named pand (other than this one) gets
-//! SIGTERM, then SIGKILL if it is still there five seconds later. Rob,
-//! 2026-09-04: two pands alive at once, one under launchd and one in a
-//! terminal, cost a morning; start and stop must leave exactly one or zero.
+//! SIGTERM, then SIGKILL if it is still there five seconds later. Two pands
+//! alive at once, one under launchd and one in a terminal, fight over the
+//! same stores; start and stop must leave exactly one or zero.
 
 use anyhow::Result;
 use std::sync::Arc;
@@ -86,7 +85,7 @@ fn help() -> String {
          With no config file pand serves one store at ~/.pan and runs no model stages.\n\
          \n\
          Every URL pand answers begins /pan, then the store: /pan/{{org}}/{{store}}/...\n\
-         A soul's store is squad/username (7r1pl3f0rc3/s3lk13), from the `squad:` and\n\
+         A soul's store is squad/username (mysquad/alice), from the `squad:` and\n\
          `username:` lines in the soul's .lex/repo.yml. Any other store is a folder whose\n\
          own pan.yml says `org:` and `storage_id:`; each is `default` when not written, so\n\
          a Pan set up on its own serves default/default. Every command takes that same\n\
@@ -132,7 +131,7 @@ fn help() -> String {
                Give one of Pan's properties its new name in everything one store holds:\n      \
                the graph, the record files, and the XMP inside each image and video.\n      \
                <from> and <to> are the names without pan:, for example\n      \
-               pand rename-property 7r1pl3f0rc3/s3lk13 model enrichmentModel.\n      \
+               pand rename-property mysquad/alice model enrichmentModel.\n      \
                pand must be stopped first; this command refuses to run beside one.\n      \
                Only the name changes. Stopped part way, the store does not open until\n      \
                the same command has been run again to the end.\n\
@@ -140,8 +139,8 @@ fn help() -> String {
            pand move-addresses <org/store>\n      \
                Rewrite every address in one store so it begins with the squad and user\n      \
                that the soul's .lex/repo.yml names, for example\n      \
-               https://repolex.ai/7r1pl3f0rc3/s3lk13/pan/Image/k7m2p9x4.\n      \
-               <org/store> names the store, for example 7r1pl3f0rc3/s3lk13.\n      \
+               https://repolex.ai/mysquad/alice/pan/Image/abcd2345.\n      \
+               <org/store> names the store, for example mysquad/alice.\n      \
                pand must be stopped first; this command refuses to run beside one.\n      \
                It builds a new graph store beside the old one, checks that the two hold\n      \
                the same number of statements, rewrites the store's record files, and\n      \
@@ -181,7 +180,7 @@ fn other_pands() -> Vec<u32> {
 }
 
 /// Say so and stop, rather than letting the store layer fail on a lock file
-/// somebody has to recognise (goodlux, 2026-09-21). Two pands cannot share a
+/// somebody has to recognise. Two pands cannot share a
 /// store: the first one to open it holds the lock until it exits, so the
 /// second gets "Resource temporarily unavailable" on a path deep inside a
 /// repository, which says nothing about the actual problem.
@@ -230,8 +229,8 @@ fn serve() -> Result<()> {
     use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
     // Every line goes two places: the terminal that started pand, and
-    // ~/.pan/logs/pand.log (appended across starts) — the file launchd used to
-    // fill, kept now that a terminal owns the process (Rob, 2026-09-04).
+    // ~/.pan/logs/pand.log (appended across starts), so the log outlives
+    // the terminal that owns the process.
     let log_dir = pan::daemon::config::default_store_dir().join("logs");
     std::fs::create_dir_all(&log_dir)?;
     let log_path = log_dir.join("pand.log");
@@ -428,8 +427,8 @@ extern "C" {
 }
 
 /// Run the start-time loader over a config file without starting anything,
-/// so an editor can check a file before it replaces the live one (w3bl0rd,
-/// 2026-10-08). Prompt names are looked up in the real prompts folder, so
+/// so an editor can check a file before it replaces the live one. Prompt
+/// names are looked up in the real prompts folder, so
 /// a candidate written anywhere checks the same as the live file would.
 /// Prints what passed and exits 0, or the loader's own message and exits 1.
 fn check_config(file: Option<&str>) -> Result<()> {

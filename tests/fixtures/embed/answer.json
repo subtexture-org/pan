@@ -12,5 +12,5 @@
   "dim": 8,
   "model": "Qwen/Qwen3-VL-Embedding-2B",
   "precision": "bf16-cuda",
-  "provider": "salad"
+  "provider": "remote"
 }

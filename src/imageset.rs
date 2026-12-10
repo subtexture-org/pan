@@ -1,9 +1,7 @@
-//! MediaSets — sets of media a person curates (pan.ttl 0.4.2, goodlux
-//! 2026-09-16; issue #4; renamed from Photoset with pan.ttl 0.4.7, goodlux
-//! 2026-09-17: pan:MediaSet is the parent, a set of any media kind, and each
-//! kind has its own class so a UI can pick its handler from the class alone).
-//! Two kinds are written: pan:ImageSet (images only, since 0.4.2) and
-//! pan:VideoSet (videos only, since 0.4.26, goodlux 2026-11-12, for the clips
+//! MediaSets — sets of media a person curates (issue #4). pan:MediaSet is
+//! the parent, a set of any media kind, and each kind has its own class so
+//! a UI can pick its handler from the class alone. Two kinds are written:
+//! pan:ImageSet (images only) and pan:VideoSet (videos only, for the clips
 //! of one film). One module, one rule set, the kind a parameter.
 //!
 //! A set is a `subtexture:Set` with exactly three facts: its id, its
@@ -15,7 +13,7 @@
 //! the promise.
 //!
 //! Every set has its own file, `<store>/_ignore/<Class>/<id>.nq` — the folder
-//! named for the class (goodlux, 2026-09-21), the file N-Quads like every
+//! named for the class, the file N-Quads like every
 //! record Pan writes: the set's own quads, pan: vocabulary only, each line
 //! naming Pan's graph in its fourth column. The file is the source of truth:
 //! on every open the store reads `<Class>/*.nq` and rewrites the set nodes
@@ -142,7 +140,7 @@ pub fn build_imageset_file(addr: &Addresses, p: &MediaSet) -> Result<String> {
 }
 
 /// The facts of a set as quads: type, identity, creation time, description —
-/// spelled pan: in the graph exactly as in the file (goodlux, 2026-09-17).
+/// spelled pan: in the graph exactly as in the file.
 fn mediaset_quads(addr: &Addresses, p: &MediaSet) -> Result<Vec<Quad>> {
     let kind = p.kind()?;
     let node = mediaset_iri(addr, kind, &p.id)?;
@@ -378,8 +376,8 @@ impl Pan {
         self.mediaset_create(&VIDEOSET, description)
     }
 
-    /// Make a set by the id the caller names (goodlux, 2026-09-22, issue
-    /// #69: an arriving file that names `<pan/ImageSet/id>` makes the set).
+    /// Make a set by the id the caller names (issue #69: an arriving file
+    /// that names `<pan/ImageSet/id>` makes the set).
     /// The id is the set's identity and its file name; a producer's long
     /// name is fine. Refused when a set of any kind or a media object
     /// already has it.
@@ -500,8 +498,8 @@ impl Pan {
     }
 
     /// Change what a set says about itself: its creation date, its
-    /// description, or both (goodlux, 2026-11-15: a set is a flexible
-    /// grouping, and the date it shows is a person's to correct, as when a
+    /// description, or both (a set is a flexible grouping, and the
+    /// date it shows is a person's to correct, as when a
     /// set is made again under a better id and should keep the day the work
     /// was done). The members are not touched. `created_date` must be an
     /// RFC3339 date with a zone; an empty `description` removes it. The
@@ -690,7 +688,7 @@ impl Pan {
     /// The membership edge, checked but not written: the set exists, the
     /// media exists, and the media is the kind's class. Shared with
     /// `set relatedToId=<pan/<Class>/id>` and with a file that arrives
-    /// naming the set, so every door applies one rule.
+    /// naming the set, so every entry point applies one rule.
     pub(crate) fn mediaset_edge(&self, kind: &SetKind, set_id: &str, media_id: &str) -> Result<Quad> {
         let Some(set) = self.mediaset_subject(kind, set_id)? else {
             return Err(anyhow!("{} not found: {set_id}", kind.noun));
@@ -798,8 +796,7 @@ impl Pan {
     /// the graph and in each member's file, one member at a time (a member
     /// whose file will not rewrite stops the deletion there, with the set
     /// and the members not yet reached still intact); then the set's node
-    /// and file go. Returns the members that were unlinked. Asked by
-    /// goodlux, 2026-11-12.
+    /// and file go. Returns the members that were unlinked.
     pub fn mediaset_delete(&self, kind: &SetKind, id: &str) -> Result<Vec<String>> {
         if self.mediaset_subject(kind, id)?.is_none() {
             return Err(anyhow!("{} not found: {id}", kind.noun));
@@ -876,9 +873,9 @@ impl Pan {
 }
 
 impl PanLayout {
-    /// `<root>/_ignore/<Class>`: store data, not soul material (goodlux,
-    /// 2026-09-26, after the Pool migration put 1,893 three-line set files
-    /// into a soul repo's history). Sets are made and edited through Pan.
+    /// `<root>/_ignore/<Class>`: store data, not soul material, so set
+    /// files stay out of a soul repo's history. Sets are made and edited
+    /// through Pan.
     pub fn mediasets_root(&self, kind: &SetKind) -> PathBuf {
         self.pocket.join(kind.class)
     }

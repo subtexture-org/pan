@@ -1,6 +1,6 @@
-//! The trash against a live pand, driven by the real `pan` binary
-//! (goodlux, 2026-11-17): plan, delete, the 404 a deleted thing answers
-//! with, the trash listing, restore, and emptying.
+//! The trash against a live pand, driven by the real `pan` binary: plan,
+//! delete, the 404 a deleted thing answers with, the trash listing,
+//! restore, and emptying.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -2,7 +2,7 @@
 //! OpenAI chat-completions request to any server that speaks it; the
 //! perception routes (embed, pose, segment, depth) are multipart with an
 //! `image` file field. Pan knows nothing about what stands behind an
-//! address (goodlux, 2026-10-08).
+//! address.
 //!
 //! Outcomes are three-valued: a real result, a TERMINAL refusal (422 —
 //! these bytes will never caption; stop asking), or a TRANSIENT failure
@@ -26,7 +26,7 @@ pub enum CallError {
     Transient(String),
     /// The server refused the request itself (a 4xx), or pand could not
     /// build it. Waits the ordinary backoff and is asked again; it is never
-    /// held for good (goodlux, 2026-09-21).
+    /// held for good.
     Terminal(String),
 }
 
@@ -52,9 +52,9 @@ pub struct SeeEmbed {
     pub dim: usize,
     #[serde(rename = "sceneObjects", default)]
     pub scene_objects: Vec<String>,
-    /// Everything else the server said (scene* tags, model-keyed caption copy).
+    /// Everything else the server sent (scene* tags, model-keyed caption copy).
     /// Kept, not dropped — nothing is written from it until the vocabulary
-    /// for it is declared (open with Rob, 2026-09-03).
+    /// for it is declared.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -244,7 +244,7 @@ impl ModelClient {
         }
         // The server is up and will not take the request now (429, 503): the
         // image is asked for again on a later pass. Pan reads nothing more
-        // into it (goodlux, 2026-10-08: send; if refused, send again later).
+        // into it: send; if refused, send again later.
         if status.as_u16() == 429 || status.as_u16() == 503 {
             let short = body.chars().take(300).collect::<String>();
             return Err(CallError::Transient(format!("{url}: {status}: {short}")));
@@ -276,12 +276,11 @@ impl ModelClient {
 
     /// `/percept/embed` on the server (:1215): the image as a file part and the
     /// text to embed WITH it as the `text` string part; ONE joint vector of
-    /// pixels and text comes back (m3rc, 2026-09-08). The text Pan sends is
+    /// pixels and text comes back. The text Pan sends is
     /// `Pan::embedding_text`: the two captions and the render request, nothing
-    /// else (goodlux, 2026-10-04; before that the whole XMP packet, then the
-    /// scene fields and scores as well). The node caps the input and
-    /// truncates at the end; m4rq raised that cap on 2026-09-20 and the model
-    /// itself takes up to 32k tokens.
+    /// else (not the whole XMP packet, and not the scene fields or scores).
+    /// The node caps the input and truncates at the end; the model itself
+    /// takes up to 32k tokens.
     pub async fn embed(
         &self,
         t: &Target,
@@ -315,8 +314,8 @@ impl ModelClient {
         Ok(out)
     }
 
-    /// `POST /percept/dino`: the image alone, a `vector` back (Iris, m3rc
-    /// 2026-11-25). The answer's other fields (`model`, `weights`,
+    /// `POST /percept/dino`: the image alone, a `vector` back (Iris).
+    /// The answer's other fields (`model`, `weights`,
     /// `precision`, `provider`, `input_size`, `elapsed_seconds`) ride along
     /// in `extra`; the stage checks `model` before writing anything.
     pub async fn dino(
@@ -373,10 +372,10 @@ impl ModelClient {
         Ok(out)
     }
 
-    /// `POST /percept/vlm` (the server, 2026-09-05, third and final shape —
-    /// Rob: the server must not massage anything): the body IS the OpenAI
-    /// chat-completions request the provider should see. Pan builds it, the
-    /// door adds the Authorization header, forwards the bytes, and returns
+    /// `POST /percept/vlm`. The server must not massage anything: the body
+    /// IS the OpenAI chat-completions request the provider should see. Pan
+    /// builds it, the server adds the Authorization header, forwards the
+    /// bytes, and returns
     /// the provider's response body and status as-is. Pan reads
     /// `choices[0].message.content` itself. `extra_body` (config) is merged
     /// into the top level verbatim — that is where `provider`,
@@ -485,8 +484,8 @@ impl ModelClient {
         Ok((parsed, v))
     }
 
-    /// The same face route asked to read expressions (`affect=true`, iris
-    /// 0d7e6b3, m3rc 2026-11-27): each face gains an `affect` object and
+    /// The same face route asked to read expressions (`affect=true`, Iris
+    /// 0d7e6b3 or later): each face gains an `affect` object and
     /// the answer names `affect_model`. The answer comes back whole; the
     /// stage reads it (`signals::affect_vector`).
     pub async fn face_affect(
@@ -541,8 +540,7 @@ impl ModelClient {
             )
             .text("prompts", joined)
             // Sent rather than left to the node's defaults, so the two numbers
-            // that shaped the answer are the numbers on the record
-            // (goodlux, 2026-09-19).
+            // that shaped the answer are the numbers on the record.
             .text("confidence", min_confidence.to_string())
             .text("polygon_verts", polygon_verts.to_string());
         let v = self.post(t, form, request_bytes, meter).await?;

@@ -1,150 +1,271 @@
 # Pan
 
-Pan is a local, sovereign media store and perception engine designed for private storage, state-of-the-art knowledge graph retrieval, and multi-modal AI enrichment. It can be used as an independent standalone media store or as the visual storage layer of the Subtexture Stack.
+Pan is a media store that runs on your own machine. It keeps images and
+videos on disk, writes what it knows about each file into the file's own XMP
+metadata, and describes every file in a graph database that you can query
+with SPARQL. It can also call model servers to add captions, embeddings,
+poses, outlines, depth maps and faces, and it searches by vector similarity
+and by graph pattern in one request.
 
-## Installation
+Pan is two programs built from one crate:
+
+- **`pand`** is the daemon. One runs per machine. It is the only program that
+  reads and writes a store, and it serves an HTTP API on port 7401.
+- **`pan`** is the command line. It talks to `pand` over HTTP and never
+  touches a store's files.
+
+Pan works on its own. It is also the media layer of the Subtexture stack,
+where one `pand` serves a store for each agent.
+
+## What you need
+
+- A Unix-like system. `pand stop` and `pand restart` use `pgrep` and `kill`.
+- A Rust toolchain with `cargo`.
+- `ffmpeg` on the `PATH`, only if you store video. Pan uses it to take the
+  first frame as the thumbnail. Without it a video is still stored, with no
+  thumbnail.
+- Optional: one or more model servers. See [Model servers](#model-servers).
+
+## Install
 
 ```sh
 git clone https://github.com/repolex-ai/pan.git
-cd pan && cargo install --path .
+cd pan
+cargo install --path . --locked     # installs pand and pan
 ```
 
----
+## Configure
 
-## Quick Start
+`pand` reads one file, `~/.config/pan/config.yml`. With no file it serves one
+store at `~/.pan` and calls no models, which is enough to store, tag and
+query media.
+
+To start from the example:
 
 ```sh
-# 1. Start the daemon (runs in foreground, manages stores and HTTP API)
-pand start
-
-# 2. In another terminal, store an image
-pan put ~/Pictures/sample.png
-# → <https://repolex.ai/pan/Image/k7m2p9x4>
-
-# 3. Inspect image state and enrichment progress
-pan state '<https://repolex.ai/pan/Image/k7m2p9x4>'
-pan info  '<https://repolex.ai/pan/Image/k7m2p9x4>'
-
-# 4. Rate it; the rating lands in the graph and in the file's XMP
-pan set '<https://repolex.ai/pan/Image/k7m2p9x4>' rating=4 isPicked=true
-
-# 5. Curate a set; membership is written on the image, in the graph and its XMP
-pan imageset create 20261113-portraits "portraits"
-# → <pan/ImageSet/20261113-portraits>   (the id is the name; leave it off for a random one)
-pan imageset add '<pan/ImageSet/20261113-portraits>' '<pan/Image/k7m2p9x4>'
-pan imageset show '<pan/ImageSet/20261113-portraits>'
-
-# 6. Query the knowledge graph via SPARQL
-pan query 'SELECT ?s ?r WHERE { ?s pan:rating ?r . FILTER(?r >= 4) }'
-
-# 7. Check daemon health and registered stores
-pand status
-pan stores
-
-# 8. Open interactive API docs
-open http://127.0.0.1:7401/pan/swagger-ui
+mkdir -p ~/.config/pan/prompts
+cp config.example.yml ~/.config/pan/config.yml
+cp prompts/full-caption.default.md ~/.config/pan/prompts/
+pand check-config
 ```
 
----
+`pand check-config` reads the file and says whether `pand` would accept it:
+how many stores, which port, and which model stages are on. It changes
+nothing. `pand` refuses to start on a key it does not know, so a mistyped
+line is an error and never a setting that is silently ignored.
 
-## Overview
+The example file turns on every model stage and points them at
+`http://127.0.0.1:1215`. If you have no model server, delete the `models:`
+block or set `enabled: false` on each stage.
 
-Modern creative workflows and generative AI pipelines produce thousands of high-resolution images, while photographers manage multi-terabyte archives spanning millions of camera RAW captures. Existing options force an uncomfortable trade-off: either keep "dumb folders" on disk with zero semantic searchability, or upload sensitive assets to closed cloud DAM platforms with recurring subscription fees, privacy risks, and bandwidth bottlenecks.
-
-Pan bridges this gap by turning any local directory or external photographic volume into a **sovereign, queryable visual knowledge base**. It combines embedded open-standard metadata (XMP/RDF), an embedded graph database (Oxigraph), fast local vector search (USearch HNSW), and automatic background AI enrichment using local vision models.
-
----
-
-## Key Features
-
-* **100% Local & Sovereign:** Your master files, catalog records, and search vectors remain on your own disks. Zero telemetry, zero external accounts, and zero cloud lock-in.
-* **Primary Media Store or Referenced Index:** Pan can act as the primary, managed store for your media files, or it can run purely as an index keeping your original media in place. This is especially useful if you are already committed to existing asset management software (such as Lightroom, Capture One, or Apple Photos) or an established folder structure, but want to take advantage of Pan's graph and AI retrieval features without moving or duplicating terabytes of data.
-* **Unified Graph & Visual Search:** Traditional catalogs only let you search rigid metadata tags (e.g. 5-star rating, 85mm lens, 2024), while modern AI tools only let you search by generic visual vibes. Pan combines both in a single query:
-  * *"Find 5-star studio portraits shot on an 85mm lens that have dramatic rim lighting and a pose similar to this reference photo."*
-  * *"Find every unpicked outtake of Model Sarah from last year's shoots where the subject is mid-jump."*
-  * *"Find photos where two different vision models disagreed on aesthetic appeal, filtered to black-and-white images."*
-* **Continuous Background AI Analysis:** Pan automatically enriches images in the background using local and resident vision models:
-  * **Natural Language Descriptions:** Detailed scene captions, technical clarity scores, and artistic critiques.
-  * **Human Pose & Kinematics:** Recognizes body posture and skeletal geometry (`rtmw-pose`), letting you find matching poses regardless of wardrobe, model, or background.
-  * **3D Depth & Spatial Geometry:** Understands focal planes, depth-of-field, and subject isolation (`depth-anything-v2-base`).
-  * **Face Recognition:** Identifies and groups the same person across years of historical shoots without manual tagging (`insightface`).
-  * **Visual Similarity & Duplicate Detection:** Finds visually similar frames and flags near-duplicate burst shots instantly.
-* **LoRA & Fine-Tuning Dataset Curation & Evaluation:** Curate, prep, track, and evaluate model training runs from a single unified system. Assemble training candidates into ImageSets, generate rich captions and descriptive tags, track model checkpoints, and **directly compare generated synthetic renders side-by-side with your actual ground-truth source photos** to verify subject likeness, lighting transfer, and anatomical fidelity.
-* **Crash-Proof & Drive-Friendly:** All metadata is stored in standard industry-standard formats (open XMP sidecars and local graph files) directly alongside your media. Unplugging an external hard drive mid-scan or rebooting your computer will never corrupt your catalog; Pan resumes indexing automatically right where it left off.
-* **Instant Culling & Agent Dual-Control:** Pairs directly with `pan-ui` for ultra-fast keyboard-driven photo review and culling. Autonomous AI agents can also steer the screen in real-time (`pansee`) to present visual search results directly to you.
-
----
-
-## Architecture
-
-Pan consists of two binaries compiled from a single crate:
-
-* **`pand` (The Daemon):** One process per machine. It is the sole component that reads and writes store files, commits transactions to Oxigraph, manages USearch HNSW vector indexes, runs async background perception stages (embeddings, captions, poses, depth), and serves the Axum HTTP/SSE API (default port `7401`).
-* **`pan` (The CLI):** A thin command-line client that communicates with `pand` over HTTP. Every answer it displays is queried directly from the graph; it never reads store files directly.
-
----
-
-## Configuration (`~/.config/pan/config.yml`)
-
-Pan is configured via a single YAML file. If absent, `pand` defaults to a single local store at `~/.pan` on port `7401` with no external model stages.
+A short configuration:
 
 ```yaml
 stores:
-  - ~/projects/creative-studio/.pan      # Project-local store
-  - ~/.pan                               # Standalone workstation store
-default: ~/projects/creative-studio/.pan
+  - ~/.pan                    # a folder; it is created on first start
+default: ~/.pan               # where `pan put <file>` lands when no store is named
 port: 7401
-models:                                  # External perception model stages (optional)
+models:                       # optional; leave out to call no models
   embed:
     url: http://127.0.0.1:1215/percept/embed
     model: qwen3-vl-embedding-2b
   pose:
     url: http://127.0.0.1:1215/percept/pose
     model: rtmw-x-l
-    enabled: false                       # Staged, but inactive until enabled
+    enabled: false            # declared, but not called
 ```
 
-`config.example.yml` shows every stage and setting. `pand` refuses to start on a key it does not know.
+A store listed here is a plain folder. Do not list a git repository unless
+it is a git-lex soul repository: `pand` treats any folder containing `.git`
+as one and expects a `.lex/repo.yml` inside it.
 
----
+Every key is described in
+[docs/2026_09_08_PAN_OVERVIEW_AND_CONFIGURATION.md](docs/2026_09_08_PAN_OVERVIEW_AND_CONFIGURATION.md).
 
-## Storage & Ingestion Pipeline
+## Start the daemon
 
-### Flexible Storage Options
+```sh
+pand            # start in this terminal; refuses if a pand is already running
+pand status     # is it running, and how far has each stage got
+pand stop       # stop it
+pand help       # every pand command
+```
 
-* **Managed Primary Store:** When Pan manages your files directly (such as newly rendered assets or active projects), files are stored losslessly as compressed PNGs in a clean date-based folder structure, with open XMP metadata embedded directly into the files.
-* **Referenced Archive Index:** When indexing an existing library (such as large external hard drives or multi-terabyte camera RAW/DNG collections), Pan leaves your original files completely untouched. It extracts fast 4K previews and thumbnails to its local cache, indexing all EXIF, ratings, and camera metadata into the local graph.
+`pand` runs in the foreground and stops with ctrl-c. Its log is printed in
+the terminal and appended to `~/.pan/logs/pand.log`.
 
-### Ingestion Sequence
+`pand start` and `pand restart` are the same command: they stop **every**
+`pand` process on the machine, then start a new one in this terminal. Each
+running `pand` gets five seconds to finish what it is writing. Use `pand`
+alone when you only want to start one.
 
-1. **XMP Harvest:** Incoming image metadata is parsed using an RDF/XML parser.
-2. **Disk Storage:** Image bytes land in the store path, and Pan appends its own identity and enrichment block to the XMP packet.
-3. **Thumbnail Generation:** a 512 px long-edge JPEG rendition is written under `img/jpg/` for fast preview.
-4. **Atomic Graph Commit:** Statements and file records are committed to Oxigraph in a single atomic transaction.
-5. **Background Stage Ladder:** `pand` queries the graph for images lacking configured model outputs, invokes models via bounded HTTP worker pools, and saves each result as an N-Quads record (`.nq`) with its vector (`.npy`), map or overlay (`.png`) beside it.
+## Quick start
 
----
+```sh
+# Put an image in the default store. The answer is its id.
+pan put ~/Pictures/sample.png
+# <pan/Image/k7m2p9x4>
 
-## Store Layout
+# What pand knows about it, and which stages have run
+pan info  '<pan/Image/k7m2p9x4>'
+pan state '<pan/Image/k7m2p9x4>'
+
+# Rate it. The rating is written to the graph and into the file's XMP.
+pan set '<pan/Image/k7m2p9x4>' rating=4 isPicked=true
+
+# Make a set and put the image in it
+pan imageset create portraits "Portraits worth keeping"
+pan imageset add  '<pan/ImageSet/portraits>' '<pan/Image/k7m2p9x4>'
+pan imageset show '<pan/ImageSet/portraits>'
+
+# Query the graph with SPARQL; the pan: prefix is declared for you
+pan sparql 'SELECT ?s ?r WHERE { ?s pan:rating ?r . FILTER(?r >= 4) }'
+
+# Fetch the file or its thumbnail
+curl -o out.png   http://127.0.0.1:7401/pan/media/k7m2p9x4
+curl -o thumb.jpg http://127.0.0.1:7401/pan/media/k7m2p9x4/thumbnail
+
+# Interactive API documentation
+open http://127.0.0.1:7401/pan/swagger-ui
+```
+
+An id such as `<pan/Image/k7m2p9x4>` is the short form of the image's IRI.
+Quote it in the shell, because `<` and `>` are shell characters.
+
+## The `pan` commands
+
+Run `pan` alone for the full help. `<org/store>` names a store the way
+`pan stores` lists it; leave it out to use the default store.
+
+| Command | What it does |
+|---|---|
+| `pan put [<org/store>] <file> [key=value …]` | Store an image or a video, and optionally set fields on it |
+| `pan info <id>` | Every fact the graph holds about one image or video |
+| `pan state <id>` | Which stages have run for it and which are pending |
+| `pan set <id> key=value …` | Set fields: `rating=4`, `isPicked=true`, `title="…"`, `relatedToId='<pan/ImageSet/x>'` |
+| `pan unset <id> key …` | Remove fields |
+| `pan redo <id> <stage>` | Forget one stage's result for one image so the stage runs again |
+| `pan sparql [<org/store>] "<sparql>"` | Run SPARQL against one store's graph |
+| `pan query ['<id>' [name=value …]]` | Run a stored query by its id |
+| `pan stores` | List the stores `pand` serves |
+| `pan imageset create\|set\|list\|show\|add\|remove\|delete` | Work with sets of images |
+| `pan videoset create\|set\|list\|show\|add\|remove\|delete` | The same for sets of videos |
+| `pan delete-plan <id> …` | Show what a delete would move to the trash; changes nothing |
+| `pan delete <id> …` | Delete images or videos; they move to the trash |
+| `pan trash list [<org/store>]` | What is in the trash |
+| `pan trash restore <id> …` | Bring deleted media back |
+| `pan trash empty <org/store>` | Remove a store's trash from disk now |
+
+`pan query` runs stored queries, which are documents kept by git-lex. It
+works only inside a git-lex soul repository with `gitlexd` running. On a
+standalone install, use `pan sparql`.
+
+Deleted media leaves the graph, search and sets at once, and waits in the
+store's trash for 30 days (`trash_keep_days` in `config.yml`). After that
+`pand` removes it from disk.
+
+## Model servers
+
+Pan ships no models. A *stage* is one kind of model output: a caption, an
+embedding, and so on. Each stage in `config.yml` has a `url`, and `pand`
+posts images to it.
+
+- The **caption** stage sends an OpenAI chat-completions request. Any server
+  or provider that speaks that format works.
+- The **embed**, **dino**, **pose**, **segment**, **depth** and **face**
+  stages send an image as a multipart upload and read JSON back. The request
+  and answer for each are specified in
+  [docs/2026_10_08_PAN_PERCEPTION_CONTRACT.md](docs/2026_10_08_PAN_PERCEPTION_CONTRACT.md).
+  Any server that implements that document works. The example configuration
+  assumes one such server at `http://127.0.0.1:1215`; Iris, a companion
+  model router, is one implementation.
+
+Pan stores and serves media without any model server. With no `models:`
+block no stage runs. When a stage is configured and its server cannot be
+reached, the stage waits and tries again every few seconds; images stay
+pending and nothing is lost. `pan state <id>` shows each stage as `done`,
+`pending`, `holding` (a call failed and is waiting to be retried) or `off`.
+
+## What Pan does with a file
+
+1. **Reads its metadata.** XMP already in an arriving PNG is parsed and
+   loaded into the graph as written.
+2. **Stores it.** An image is always stored as PNG. A JPEG, WebP, GIF or
+   TIFF is converted once, and the file as it arrived is kept beside it. A
+   video (MP4 or MOV) is stored as delivered.
+3. **Writes its own metadata.** Pan adds its block to the file's XMP: the
+   id, dates, path, size, and later the captions and one reference per
+   model run.
+4. **Makes a thumbnail.** A JPEG with a long edge of at most 512 pixels.
+5. **Commits to the graph.** Every statement about the file goes into an
+   embedded Oxigraph database.
+6. **Runs the stages.** For each configured stage, `pand` asks the graph
+   which images have no result from that stage's model, calls the model, and
+   saves each result as an N-Quads record (`.nq`) with its vector (`.npy`),
+   map or overlay (`.png`) beside it. Videos do not go through the stages.
+
+## Searching
+
+- **By graph pattern:** `pan sparql`, or `GET`/`POST
+  /pan/{org}/{store}/sparql`.
+- **By similarity:** `POST /pan/search` ranks images by embedding distance
+  to a vector, to a stored image, or to a text. An optional SPARQL `where`
+  restricts the search to the images it matches, so one request can ask for
+  "images rated 4 or more that look like this one".
+- **By face:** `GET /pan/faces/{id}/similar` returns the faces nearest to
+  one face record. Pan records faces and how similar they are. It does not
+  group them or say whose face it is.
+
+## Store layout
+
+A store is one folder. Everything inside `_ignore/` is runtime data.
 
 ```
-<root>/                                       # e.g., ~/projects/my-project/.pan or ~/.pan
-├── pan.yml                                   # Storage ID (for standalone stores)
-├── ImageSet/<id>.nq                          # one file per curated set, committed
-└── _ignore/                                  # Gitignored runtime data
-    ├── oxigraph/                             # Oxigraph embedded RDF database
-    ├── hnsw/                                 # Vector search indexes
-    │   └── <model>/                          # USearch HNSW index per embedding model
-    └── media/                                # Media root (or <volume>/_pan/<6-char id>/pan)
-        └── image/                            # one folder per media kind
-            ├── img/                          # pixels
-            │   ├── original/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.jpg   # the arrival, when it was not PNG
-            │   ├── source/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.png     # THE image: always PNG, XMP inside
-            │   └── jpg/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>_512.jpg    # derived JPEG sizes, named by long edge
-            └── enrichment/                   # model output, every file <source file name>.<stage>.<model>.<ext>
-                ├── caption/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.caption.<model>.nq
-                ├── segment/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.segment.<model>.nq
-                ├── pose/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.pose.<model>.nq
-                ├── depth/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.depth.<model>.nq
-                └── embed/YYYY/MM/DD/YYYYMMDD-HHMMSS-<id>.embed.<model>.nq
+<store>/                                  e.g. ~/.pan
+├── pan.yml                               optional: the store's org and name
+└── _ignore/
+    ├── oxigraph/                         the graph database
+    ├── hnsw/<model>/                     one vector index per model
+    ├── ImageSet/<id>.nq                  one file per set of images
+    ├── VideoSet/<id>.nq                  one file per set of videos
+    ├── trash/<id>/                       deleted media, until it is removed
+    └── media/                            the media root
+        ├── image/
+        │   ├── img/
+        │   │   ├── original/YYYY/MM/DD/<stem>.jpg      the arrival, when it was not PNG
+        │   │   ├── source/YYYY/MM/DD/<stem>.png        the image: always PNG, XMP inside
+        │   │   └── jpg/YYYY/MM/DD/<stem>_512.jpg       the thumbnail
+        │   └── enrichment/                             model output
+        │       ├── caption/YYYY/MM/DD/<stem>.caption.<model>.nq
+        │       ├── segment/YYYY/MM/DD/<stem>.segment.<model>.nq
+        │       ├── pose/YYYY/MM/DD/<stem>.pose.<model>.nq
+        │       ├── depth/YYYY/MM/DD/<stem>.depth.<model>.nq
+        │       ├── face/YYYY/MM/DD/<stem>.face.<model>.nq
+        │       └── embed/YYYY/MM/DD/<stem>.embed.<model>.nq
+        └── video/
+            └── img/
+                ├── source/YYYY/MM/DD/<stem>.mp4        the video as delivered
+                └── jpg/YYYY/MM/DD/<stem>_512.jpg       its first frame
 ```
+
+`<stem>` is `YYYYMMDD-HHMMSS-<id>`: the local date and time the file was
+stored, and its id.
+
+When `media_volume` is set in `config.yml`, the media root moves to
+`<media_volume>/<org>/<store>/pan/` and the rest of the store stays where it
+is. This keeps large files off the system drive.
+
+The full layout and naming rules are in
+[docs/2026_09_21_PAN_FILE_LAYOUT.md](docs/2026_09_21_PAN_FILE_LAYOUT.md).
+
+## Documentation
+
+- [Overview and configuration](docs/2026_09_08_PAN_OVERVIEW_AND_CONFIGURATION.md):
+  every config key, every command, and the HTTP API.
+- [File layout](docs/2026_09_21_PAN_FILE_LAYOUT.md): where every file goes.
+- [Perception contract](docs/2026_10_08_PAN_PERCEPTION_CONTRACT.md): what a
+  model server must accept and return.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

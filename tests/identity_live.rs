@@ -1,7 +1,7 @@
-//! Who is calling, against a live pand (goodlux, 2026-11-16).
+//! Who is calling, against a live pand.
 //!
 //! Two daemons over the same kind of home. The first has no `identity:`
-//! block and must behave as pand always has, whatever header arrives. The
+//! block and must check nothing, whatever header arrives. The
 //! second names the `subtexture` provider and a key list: no header is an
 //! unknown caller, a good token names its agent, a bad one is a 401, and
 //! every ordinary route still answers everyone.
@@ -100,7 +100,7 @@ fn with_no_identity_block_pand_reads_no_token_at_all() {
 #[test]
 fn the_subtexture_provider_names_the_caller_and_refuses_only_a_broken_token() {
     let (_dir, port, _rt, _stop) = start("identity:\n  provider: subtexture\n  keys: {DIR}/jwks.json\n");
-    // Nobody said: unknown, and served.
+    // No header: unknown, and served.
     let (status, _, who) = get(port, "/pan/whoami", None);
     assert_eq!((status, who["identity"].as_str()), (200, Some("subtexture")));
     assert!(who.get("caller").is_none());

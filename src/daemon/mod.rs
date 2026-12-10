@@ -1,10 +1,10 @@
 //! pand — the one daemon per machine that owns every Pan store on it.
 //!
-//! What pand is (Rob, 2026-09-03): the only process that touches a store's
+//! What pand is: the only process that touches a store's
 //! filesystem or writes its graph; the single funnel through which model
 //! calls leave the machine; and the thing that keeps filesystem and graph in
 //! step in small atomic steps — never a pull-down-and-rewalk. `pan` (the CLI)
-//! and Horae are clients of pand; git-lex and Syrinx read the stores.
+//! and other services are clients of pand; other tools read the stores.
 //!
 //! An image does not exist in the system until pand has committed its graph
 //! node. Everything after that — thumbnail is part of ingest; embedding,
@@ -65,17 +65,17 @@ pub struct Daemon {
     pub telemetry: telemetry::Telemetry,
     /// Since this process started — what `pand status` reports, so anyone
     /// can see at a glance whether the thing that makes model calls is
-    /// making them (Rob, 2026-09-04).
+    /// making them.
     pub counters: Counters,
     /// store id → when its counts were last computed, and what they were.
     /// A health check answers from here while the entry is under a minute
-    /// old (issue #71: seven count queries over 200,000 images took 7 s).
+    /// old (issue #71: the count queries take seconds on a large store).
     pub counts_cache: Mutex<HashMap<String, (Instant, crate::StoreCounts)>>,
     /// stage name → until when the WHOLE stage is held. Set when a call fails
     /// before reaching the model (connection refused/reset/timeout): the server
     /// is down, so walking the rest of the batch would only fail the same
-    /// way, image after image (2026-09-05: 42 failed calls in 90 s against a
-    /// dark :1215). One try per stage per hold, then the batch resumes.
+    /// way, image after image. One try per stage per hold, then the batch
+    /// resumes.
     pub stage_hold: Mutex<HashMap<String, Instant>>,
     /// stage name → how many requests that stage may have open, kept for
     /// the life of the process so what a stage learned outlasts one pass.
@@ -95,8 +95,8 @@ impl Daemon {
     pub fn open(cfg: DaemonConfig) -> Result<Self> {
         let entries = registry::resolve_all(&cfg.stores)?;
         // The Instance's id is the filepath to the instance: the storage
-        // root the daemon runs over (goodlux, 2026-09-17). With no
-        // media_volume there is no single media root, so the daemon's own
+        // root the daemon runs over. With no media_volume
+        // there is no single media root, so the daemon's own
         // directory (where its config, logs and ontology live) is the root.
         let instance = InstanceFacts {
             root: instance::instance_root(&cfg),
@@ -112,8 +112,7 @@ impl Daemon {
             let pan = Pan::open_with(&e.root, &e.name, media_root.as_deref())
                 .with_context(|| format!("open store {} at {}", e.id, e.root.display()))?;
             // The Instance is whatever pand is running over: every store it
-            // opens carries this daemon's pan:Instance node (goodlux,
-            // 2026-09-17; pan issue #28).
+            // opens carries this daemon's pan:Instance node (issue #28).
             pan.declare_instance(&instance, &e.id)
                 .with_context(|| format!("declare instance in store {}", e.id))?;
             tracing::info!(id = %e.id, root = %e.root.display(), media = %pan.layout.media_root.display(), instance = %instance.id(), "store open");
@@ -141,7 +140,7 @@ impl Daemon {
         let calls = calllog::CallLog::new(config_dir, cfg.log_keep_days);
         // The ontology this binary was built with, for anything else on the
         // machine that wants to read Pan's vocabulary. Machine-wide, not per
-        // store (goodlux, 2026-09-16). Rewritten every start.
+        // store. Rewritten every start.
         let ttl = crate::write_ontology_copy(&config_dir.join("ontology"))?;
         tracing::info!(path = %ttl.display(), version = crate::ontology_version(), "ontology written");
         Ok(Daemon {
@@ -162,16 +161,16 @@ impl Daemon {
     }
 
     /// The store with this id, `org/name` exactly as written
-    /// (`7r1pl3f0rc3/s3lk13`). Nothing else answers: not the name alone, not
-    /// the genesis hash and not any cut of it (goodlux, 2026-11-20).
+    /// (`mysquad/alice`). Nothing else answers: not the name alone, not
+    /// the genesis hash and not any cut of it.
     pub fn store(&self, id: &str) -> Option<Arc<StoreHandle>> {
         self.stores.iter().find(|s| s.entry.id == id).cloned()
     }
 
     /// The store a request means: the named one, or the default when none is
     /// named. An UNKNOWN name is an error, never a fallback to the default —
-    /// the old Door bug (`soul=W4R3Z` answering with lUX's data) must stay
-    /// structurally impossible.
+    /// a request naming one store must never be answered with another
+    /// store's data.
     pub fn store_for(&self, named: Option<&str>) -> Result<Arc<StoreHandle>> {
         match named {
             None | Some("") => self
@@ -251,9 +250,9 @@ impl Daemon {
     }
 
     /// Whether a stage should be skipped for now: any failure still inside
-    /// its backoff. Nothing is held for good (goodlux, 2026-09-21): a server
-    /// that refused a request outright used to hold the image until pand was
-    /// restarted, and a restart should never be what clears a stuck image.
+    /// its backoff. Nothing is held for good, not even an image whose
+    /// request a server refused outright: a restart should never be what
+    /// clears a stuck image.
     /// A refusal waits the same ten minutes as any other failure and is
     /// asked again, so a fixed config or a fixed server clears by itself.
     /// `terminal` still says which kind of failure it was, for the log and
@@ -340,7 +339,7 @@ mod name_tests {
     use super::*;
 
     /// A soul's store answers to its user name and to nothing else: not the
-    /// genesis hash, not six characters of it (goodlux, 2026-11-20). The
+    /// genesis hash, not six characters of it. The
     /// store node in the graph carries the same name.
     #[test]
     fn a_soul_store_answers_to_its_username_and_never_to_its_hash() {
@@ -350,19 +349,19 @@ mod name_tests {
         std::fs::create_dir_all(repo.join(".lex")).unwrap();
         std::fs::write(
             repo.join(".lex/repo.yml"),
-            "squad: testsquad\nusername: s3lk13\ngenesis_sha: 700c5bd4a969723107c1b92b83c0f1ec1497d9d4\n",
+            "squad: testsquad\nusername: alice\ngenesis_sha: 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n",
         )
         .unwrap();
         let cfg_path = dir.path().join("config.yml");
         std::fs::write(&cfg_path, format!("stores:\n  - {}\n", repo.display())).unwrap();
         let d = Daemon::open(DaemonConfig::load_from(&cfg_path).unwrap()).unwrap();
 
-        assert_eq!(d.default_id, "testsquad/s3lk13");
-        assert!(d.store_for(Some("testsquad/s3lk13")).is_ok());
-        for hash in ["700c5b", "700c5bd4a969723107c1b92b83c0f1ec1497d9d4", "testsquad/700c5b", "s3lk13"] {
+        assert_eq!(d.default_id, "testsquad/alice");
+        assert!(d.store_for(Some("testsquad/alice")).is_ok());
+        for hash in ["0a1b2c", "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "testsquad/0a1b2c", "alice"] {
             let why = d.store_for(Some(hash)).err().expect("a hash names no store").to_string();
             assert!(why.contains("there is no store named"), "{why}");
-            assert!(why.contains("testsquad/s3lk13"), "the refusal lists the names: {why}");
+            assert!(why.contains("testsquad/alice"), "the refusal lists the names: {why}");
         }
         let store = d.store_for(None).unwrap();
         let named = match store
@@ -376,6 +375,6 @@ mod name_tests {
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
         };
-        assert_eq!(named, vec!["<https://repolex.ai/testsquad/s3lk13/pan/Store/s3lk13>".to_string()]);
+        assert_eq!(named, vec!["<https://repolex.ai/testsquad/alice/pan/Store/alice>".to_string()]);
     }
 }

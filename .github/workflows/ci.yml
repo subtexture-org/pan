@@ -4,8 +4,8 @@
 #   exiftool-config  is exiftool/ExifTool_config what gen_config.py makes from pan.ttl + copia.ttl?
 #   kit-mirror       is ontology/pan.ttl byte-identical to the copy in git-lex-kit-pan?
 #
-# fmt and clippy gate the build (goodlux, 2026-09-21): a formatting or lint
-# failure is a failed build.
+# fmt and clippy gate the build: a formatting or lint failure is a failed
+# build.
 #
 # kit-mirror is red whenever pan.ttl lands on main before its mirror commit
 # in git-lex-kit-pan. That is the point: the mirror step is a rule, and this

@@ -1,7 +1,7 @@
-//! End-to-end round-trip over the Pan core: the acceptance test for Task 1's
-//! charter — store media, describe it with a graph, search it by graph pattern
-//! AND vector similarity. Runs with ZERO detectors configured (graph-only is a
-//! complete product) and exercises graph+vector via the two-call flow.
+//! End-to-end round-trip over the Pan core: store media, describe it with a
+//! graph, search it by graph pattern AND vector similarity. Runs with ZERO
+//! detectors configured (graph-only is a complete product) and exercises
+//! graph+vector via the two-call flow.
 
 use pan::{Facts, Pan};
 use std::collections::HashMap;

@@ -1,8 +1,8 @@
-//! Issue #29 (go-live review, 2026-09-17): an image with several scene
-//! objects was handed to the sam3 stage once PER OBJECT, because the
-//! work-list query joined on pan:sceneObjects without DISTINCT. Four paid
-//! segmentation calls, four references, 240 regions for 60. This pins:
-//! one image, one row, however many objects the caption named.
+//! Issue #29: an image with several scene objects must be handed to the
+//! sam3 stage once, not once PER OBJECT. The work-list query joins on
+//! pan:sceneObjects, and without DISTINCT every object would cost a paid
+//! segmentation call and leave a duplicate reference. This pins: one
+//! image, one row, however many objects the caption named.
 
 use pan::{Pan, Perception};
 
@@ -82,9 +82,9 @@ fn embed_work_list_is_one_row_per_image() {
     assert_eq!(pending[0].id, a);
 }
 
-/// 2026-10-04: with the work list already built, a caption landing on an
-/// image never reached it, so segment and embed saw nothing new until the
-/// list was rebuilt at the next restart. An hour of captions, six embeddings.
+/// With the work list already built, a caption landing on an image must
+/// reach it at once, so segment and embed see the image without waiting
+/// for the list to be rebuilt at the next restart.
 #[test]
 fn a_caption_written_after_the_work_list_is_built_is_seen_at_once() {
     let dir = tempfile::tempdir().unwrap();

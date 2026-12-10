@@ -1,7 +1,7 @@
 //! The addresses of one store.
 //!
 //! Every instance address and graph name a store holds begins with the
-//! store's own root (goodlux, 2026-11-19): `https://repolex.ai/{squad}/{user}/`
+//! store's own root: `https://repolex.ai/{squad}/{user}/`
 //! for a store that belongs to a soul with a squad and a username, and
 //! `https://repolex.ai/` for a store with neither. One pand serves many
 //! stores, so the root is a property of the open store, never a constant.
@@ -364,7 +364,7 @@ mod tests {
     use super::*;
 
     fn scoped() -> Addresses {
-        Addresses::scoped("7r1pl3f0rc3", "w4r3z").unwrap()
+        Addresses::scoped("mysquad", "alice").unwrap()
     }
 
     #[test]
@@ -388,12 +388,12 @@ mod tests {
     #[test]
     fn a_store_with_a_squad_and_user_carries_them_in_every_address() {
         let a = scoped();
-        assert_eq!(a.root(), "https://repolex.ai/7r1pl3f0rc3/w4r3z/");
-        assert_eq!((a.squad(), a.user()), (Some("7r1pl3f0rc3"), Some("w4r3z")));
-        assert_eq!(a.media_ns(), "https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/");
-        assert_eq!(a.instance_iri("Image", "abcd2345"), "https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/abcd2345");
-        assert_eq!(a.graph_iri(), "https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan");
-        assert_eq!(a.owner_iri().as_deref(), Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/soul/Soul/w4r3z"));
+        assert_eq!(a.root(), "https://repolex.ai/mysquad/alice/");
+        assert_eq!((a.squad(), a.user()), (Some("mysquad"), Some("alice")));
+        assert_eq!(a.media_ns(), "https://repolex.ai/mysquad/alice/pan/");
+        assert_eq!(a.instance_iri("Image", "abcd2345"), "https://repolex.ai/mysquad/alice/pan/Image/abcd2345");
+        assert_eq!(a.graph_iri(), "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan");
+        assert_eq!(a.owner_iri().as_deref(), Some("https://repolex.ai/mysquad/alice/soul/Soul/alice"));
         assert_eq!(Addresses::from_root(a.root()).unwrap(), a);
         assert_eq!(Addresses::root_of_graph_name(&a.graph_iri()), Some(a.root()));
         assert_eq!(Addresses::root_of_graph_name(crate::config::PAN_GRAPH_IRI), Some("https://repolex.ai/"));
@@ -404,12 +404,12 @@ mod tests {
     #[test]
     fn brackets_of_a_scoped_store_count_segments() {
         let a = scoped();
-        let own = "https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/x";
-        let squadmate = "https://repolex.ai/7r1pl3f0rc3/tr1pl3x/copia/Moment/m1";
+        let own = "https://repolex.ai/mysquad/alice/pan/Image/x";
+        let squadmate = "https://repolex.ai/mysquad/bob/copia/Moment/m1";
         let elsewhere = "https://repolex.ai/othersquad/someuser/pan/Image/y";
         assert_eq!(a.bracket(own), "<pan/Image/x>");
-        assert_eq!(a.bracket("https://repolex.ai/7r1pl3f0rc3/w4r3z/copia/Moment/m1"), "<copia/Moment/m1>");
-        assert_eq!(a.bracket(squadmate), "<tr1pl3x/copia/Moment/m1>");
+        assert_eq!(a.bracket("https://repolex.ai/mysquad/alice/copia/Moment/m1"), "<copia/Moment/m1>");
+        assert_eq!(a.bracket(squadmate), "<bob/copia/Moment/m1>");
         assert_eq!(a.bracket(elsewhere), "<othersquad/someuser/pan/Image/y>");
         // The shape with no squad and user is never shortened here: three
         // segments would read back as this store's own thing.
@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(a.bracket("urn:other"), "urn:other");
 
         assert_eq!(a.iri_from_bracket("<pan/Image/x>").as_deref(), Some(own));
-        assert_eq!(a.iri_from_bracket("<tr1pl3x/copia/Moment/m1>").as_deref(), Some(squadmate));
+        assert_eq!(a.iri_from_bracket("<bob/copia/Moment/m1>").as_deref(), Some(squadmate));
         assert_eq!(a.iri_from_bracket("<othersquad/someuser/pan/Image/y>").as_deref(), Some(elsewhere));
         assert_eq!(a.iri_from_bracket("<a/b/c/d/e/f>"), None);
         assert_eq!(a.iri_from_bracket("<copia/Moment>"), None);
@@ -429,7 +429,7 @@ mod tests {
         // Any namespace: a full address in the shape with no squad and user
         // names this store's thing. Ontology addresses, other stores and
         // anything that is not namespace/Class/id stay as given.
-        assert_eq!(a.own_form("https://repolex.ai/copia/Moment/m1"), "https://repolex.ai/7r1pl3f0rc3/w4r3z/copia/Moment/m1");
+        assert_eq!(a.own_form("https://repolex.ai/copia/Moment/m1"), "https://repolex.ai/mysquad/alice/copia/Moment/m1");
         for same in [own, squadmate, elsewhere, "https://repolex.ai/ontology/pan/Image", "https://repolex.ai/pan/Image", "urn:other"] {
             assert_eq!(a.own_form(same), same);
         }
@@ -438,14 +438,14 @@ mod tests {
 
     #[test]
     fn names_follow_the_git_lex_rule() {
-        assert!(valid_username("w4r3z"));
-        assert!(valid_username("7r1pl3f0rc3"));
+        assert!(valid_username("alice"));
+        assert!(valid_username("7squad"));
         assert!(!valid_username(""));
-        assert!(!valid_username("W4r3z"));
+        assert!(!valid_username("Alice"));
         assert!(!valid_username("abc123"), "hex digits only could be the start of a commit id");
         assert!(!valid_username("pan"));
-        assert!(!valid_username("w4-r3z"));
-        assert!(Addresses::scoped("pan", "w4r3z").is_none());
+        assert!(!valid_username("al-ice"));
+        assert!(Addresses::scoped("pan", "alice").is_none());
     }
 
     #[test]
@@ -461,25 +461,25 @@ mod tests {
         assert_eq!(declared_at(&store).unwrap().addresses, Addresses::unscoped());
         std::fs::create_dir_all(soul.join(".lex")).unwrap();
 
-        write("name: X\nsquad: 7r1pl3f0rc3\nusername: w4r3z\nvisibility: shared\n");
+        write("name: X\nsquad: mysquad\nusername: alice\nvisibility: shared\n");
         let d = declared_at(&store).unwrap();
         assert_eq!(d.addresses, scoped());
         assert_eq!(d.visibility, Visibility::Shared);
 
         // One of the two missing, or invalid: the root with neither.
-        write("squad: 7r1pl3f0rc3\n");
+        write("squad: mysquad\n");
         let d = declared_at(&store).unwrap();
         assert_eq!(d.addresses, Addresses::unscoped());
         assert_eq!(d.visibility, Visibility::Private);
-        write("squad: 7r1pl3f0rc3\nusername: Not Valid\n");
+        write("squad: mysquad\nusername: Not Valid\n");
         assert_eq!(declared_at(&store).unwrap().addresses, Addresses::unscoped());
 
-        write("squad: 7r1pl3f0rc3\nusername: w4r3z\nvisibility: secret\n");
+        write("squad: mysquad\nusername: alice\nvisibility: secret\n");
         let err = declared_at(&store).unwrap_err().to_string();
         assert!(err.contains("repo.yml") && err.contains("secret"), "{err}");
 
         // A store that is not <repo>/.pan reads no repo.yml at all.
-        write("squad: 7r1pl3f0rc3\nusername: w4r3z\n");
+        write("squad: mysquad\nusername: alice\n");
         assert_eq!(declared_at(&soul.join("elsewhere")).unwrap().addresses, Addresses::unscoped());
     }
 }
@@ -491,8 +491,8 @@ mod store_tests {
     use crate::{Pan, QueryResults, PAN_NS};
     use oxigraph::model::{GraphNameRef, Quad};
 
-    const SCOPED_ROOT: &str = "https://repolex.ai/7r1pl3f0rc3/w4r3z/";
-    const SCOPED_GRAPH: &str = "https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan";
+    const SCOPED_ROOT: &str = "https://repolex.ai/mysquad/alice/";
+    const SCOPED_GRAPH: &str = "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan";
     const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
     fn png(seed: u8) -> Vec<u8> {
@@ -529,7 +529,7 @@ mod store_tests {
         std::fs::create_dir_all(soul.join(".lex")).unwrap();
         std::fs::write(
             soul.join(".lex/repo.yml"),
-            format!("name: Test\nsquad: 7r1pl3f0rc3\nusername: w4r3z\nvisibility: {visibility}\n"),
+            format!("name: Test\nsquad: mysquad\nusername: alice\nvisibility: {visibility}\n"),
         )
         .unwrap();
     }
@@ -643,7 +643,7 @@ mod store_tests {
         assert!(xmp.contains(&format!("<pan:id>&lt;pan/Image/{}&gt;</pan:id>", put.id)), "{xmp}");
         assert!(xmp.contains(&format!("<pan:relatedToId>&lt;pan/ImageSet/{}&gt;</pan:relatedToId>", set.id)), "{xmp}");
         assert!(xmp.contains("&lt;copia/Moment/m1&gt;"), "{xmp}");
-        assert!(!xmp.contains("7r1pl3f0rc3"), "the file carries no root: {xmp}");
+        assert!(!xmp.contains("mysquad"), "the file carries no root: {xmp}");
 
         // Every statement is in the store's graph, but for the graph's own
         // description, which is in the unnamed graph and names the owner.
@@ -651,7 +651,7 @@ mod store_tests {
         // In the order the rows sort: rdf:type first, then owner, visibility.
         let description = vec![
             format!("<{SCOPED_GRAPH}> <{RDF_TYPE}> <{PAN_NS}NamedGraph>"),
-            format!("<{SCOPED_GRAPH}> <{PAN_NS}owner> <{SCOPED_ROOT}soul/Soul/w4r3z>"),
+            format!("<{SCOPED_GRAPH}> <{PAN_NS}owner> <{SCOPED_ROOT}soul/Soul/alice>"),
             format!("<{SCOPED_GRAPH}> <{PAN_NS}visibility> \"private\""),
         ];
         assert_eq!(unnamed(&pan), description);
@@ -750,7 +750,7 @@ mod store_tests {
         let pan = Pan::open(&store_root).unwrap();
         let arrival = png_with(
             1,
-            "<pan:relatedToId>&lt;tr1pl3x/copia/Moment/m2&gt;</pan:relatedToId>\n\
+            "<pan:relatedToId>&lt;bob/copia/Moment/m2&gt;</pan:relatedToId>\n\
              <pan:relatedToId>&lt;othersquad/someuser/copia/Moment/m3&gt;</pan:relatedToId>",
         );
         let put = pan.put(&arrival, Some("image/png")).unwrap();
@@ -759,7 +759,7 @@ mod store_tests {
         assert_eq!(
             found,
             vec![
-                "https://repolex.ai/7r1pl3f0rc3/tr1pl3x/copia/Moment/m2".to_string(),
+                "https://repolex.ai/mysquad/bob/copia/Moment/m2".to_string(),
                 "https://repolex.ai/othersquad/someuser/copia/Moment/m3".to_string(),
             ]
         );
@@ -789,7 +789,7 @@ mod store_tests {
         assert_eq!(next.iri, format!("https://repolex.ai/pan/Image/{}", next.id), "one shape in one store");
         let graphs: Vec<String> = pan.store.named_graphs().map(|g| g.unwrap().to_string()).collect();
         assert_eq!(graphs, vec![format!("<{}>", crate::config::PAN_GRAPH_IRI)]);
-        assert!(!pan.store.iter().any(|q| q.unwrap().to_string().contains("7r1pl3f0rc3")));
+        assert!(!pan.store.iter().any(|q| q.unwrap().to_string().contains("mysquad")));
     }
 
     #[test]

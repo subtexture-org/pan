@@ -1,6 +1,6 @@
-//! ImageSet against a live pand (issue #39). The class, the `pan imageset`
-//! commands and the /imagesets routes landed on 2026-09-17 with unit tests,
-//! and no set had ever been made through a running daemon.
+//! ImageSet against a live pand (issue #39): the class, the `pan imageset`
+//! commands and the /imagesets routes, through a running daemon rather than
+//! unit tests alone.
 //!
 //! This starts the real HTTP server over two temporary stores on a free port
 //! and drives it with the real `pan` binary, the way a person does: store
@@ -164,7 +164,7 @@ fn imagesets_work_through_a_running_pand_and_survive_a_restart() {
 
         // Create: one set per store. The command prints the set's id.
         // Without an id of its own the set gets a random one; with one
-        // (goodlux, 2026-11-13) the id is the name, and a store goes first.
+        // the id is the name, and a store goes first.
         set_a = home
             .pan(&["imageset", "create", "lora candidates"])
             .unwrap();
@@ -173,7 +173,7 @@ fn imagesets_work_through_a_running_pand_and_survive_a_restart() {
             .unwrap();
         assert!(set_a.starts_with("<pan/ImageSet/"), "{set_a}");
         assert_eq!(set_b, "<pan/ImageSet/second-store>");
-        // The old two-word form, `<user-id> "<description>"`, is refused by
+        // The two-word form, `<user-id> "<description>"`, is refused by
         // name rather than making a set called bbbbbb in the default store.
         let err = home
             .pan(&["imageset", "create", "default/bbbbbb", "second store"])
@@ -195,7 +195,7 @@ fn imagesets_work_through_a_running_pand_and_survive_a_restart() {
         let list_a = home.pan(&["imageset", "list"]).unwrap();
         assert!(list_a.contains("20261113-portraits") && list_a.contains("portraits"), "{list_a}");
 
-        // The file is where it was decided to be: _ignore/ImageSet/<id>.nq.
+        // The file is at _ignore/ImageSet/<id>.nq.
         let bare = set_a
             .trim_start_matches("<pan/ImageSet/")
             .trim_end_matches('>');
@@ -207,7 +207,7 @@ fn imagesets_work_through_a_running_pand_and_survive_a_restart() {
         assert!(text.contains("lora candidates"), "{text}");
 
         // A set's date and description are a person's to change; the id
-        // and the members stay (goodlux, 2026-11-15).
+        // and the members stay.
         let changed = home
             .pan(&["imageset", "set", &named, "createdDate=2026-11-04T18:30:00-08:00", "description=portraits, first pass"])
             .unwrap();
@@ -222,7 +222,7 @@ fn imagesets_work_through_a_running_pand_and_survive_a_restart() {
         assert_eq!(show(&home, &named)["created_date"], "2026-11-04T18:30:00-08:00");
 
         // A title is one line of any text, the set's name for a person; the
-        // id stays what it was (goodlux, 2026-11-16; pan.ttl 0.4.28).
+        // id stays what it was (pan.ttl 0.4.28).
         assert!(show(&home, &named).get("title").is_none(), "no title until one is given");
         home.pan(&["imageset", "set", &named, "title=Portraits: chalk & charcoal, take 2"])
             .unwrap();

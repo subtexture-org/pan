@@ -5,9 +5,8 @@
 //! HTTP status, how long it took, and how it ended. One file per local day
 //! under `<config dir>/logs/calls/YYYY-MM-DD.jsonl`, so a day's cost and
 //! failures are one `jq` away; files older than `log_keep_days` are removed
-//! at start and whenever the day rolls over (goodlux, 2026-09-07: the shape
-//! is a formal location beside the config, by date, pruned automatically,
-//! retention a setting).
+//! at start and whenever the day rolls over: a fixed location beside the
+//! config, by date, pruned automatically, retention a setting.
 //!
 //! A failed log write is a warning once, never a stage failure: the log
 //! describes the work, it does not gate it.
@@ -43,8 +42,8 @@ pub struct CallMeta {
     /// Chat-completions replies only (the caption stage): why the model
     /// stopped (`stop`, `length`, …) and the token counts the server
     /// reported. None on every other route and when the server sent no
-    /// `usage`. Asked for by m3rc (2026-09-18) to tell a cut-off answer
-    /// (`length`) from a wandering one (`stop` with prose).
+    /// `usage`. They tell a cut-off answer (`length`) from a wandering one
+    /// (`stop` with prose).
     pub finish_reason: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
@@ -219,8 +218,8 @@ mod tests {
         assert_eq!(log.dir(), dir.path().join("logs/calls"));
         let line = CallLine {
             time: CallLine::now(),
-            store: "700c5bd4a969723107c1b92b83c0f1ec1497d9d4",
-            id: "ygjjmvkw",
+            store: "mysquad/alice",
+            id: "abcd2345",
             stage: "caption",
             model: "qwen/qwen3.8-27b",
             url: "http://127.0.0.1:1215/percept/vlm",

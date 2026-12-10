@@ -1,7 +1,7 @@
-//! Regression tests for the defects the adversarial review fleet confirmed.
-//! Each names the finding it pins so a future change that reopens the hole
-//! fails loudly here. (Updated for the Day-50 identity model: assigned panId,
-//! standard https subject IRIs, no content-addressing.)
+//! Regression tests for defects confirmed in review. Each names the finding
+//! it pins so a future change that reopens the hole fails loudly here. The
+//! identity model throughout: assigned panId, standard https subject IRIs,
+//! no content-addressing.
 
 use pan::Pan;
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ fn facts_map(store: &Pan, pan_id: &str) -> HashMap<String, Vec<String>> {
     store.facts_for(pan_id).unwrap().into_iter().collect()
 }
 
-/// #1/#18 (revised for assigned identity) — two puts of the same bytes are two
+/// #1/#18 — two puts of the same bytes are two
 /// INDEPENDENT objects: distinct panIds, distinct blobPaths, and deleting one
 /// never touches the other's blob or facts.
 #[test]
@@ -153,8 +153,8 @@ fn traversal_index_name_is_rejected() {
 }
 
 /// #11/#14 — a standard Adobe-style PNG (root rdf:about="") must ingest, not
-/// fail the store. An outright-garbage XMP is refused whole (Rob, 2026-09-04:
-/// the file's XMP IS its metadata; a lenient reader hides invalid data).
+/// fail the store. An outright-garbage XMP is refused whole: the file's XMP
+/// IS its metadata, and a lenient reader hides invalid data.
 #[test]
 fn standard_adobe_xmp_ingests_and_garbage_is_refused() {
     // Build a PNG carrying a hand-rolled standard-Adobe packet.
@@ -202,7 +202,7 @@ fn standard_adobe_xmp_ingests_and_garbage_is_refused() {
     );
 }
 
-/// A producer's copia block (Rob, 2026-09-03/04): the producer writes it into
+/// A producer's copia block: the producer writes it into
 /// the image's own XMP before handing the file over; Pan loads it into the
 /// graph unchanged and typed, keeps it verbatim beside its own block — and it
 /// TRAVELS: a second store receiving the same bytes reads the same copia facts.
@@ -212,8 +212,8 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     let dir_a = tempfile::tempdir().unwrap();
     let store_a = Pan::open(dir_a.path()).unwrap();
     let block = format!(
-        "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/3hyh7rwekpmq\" xmlns:copia=\"{COPIA}\">\
-           <copia:momentId>3hyh7rwekpmq</copia:momentId>\
+        "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\">\
+           <copia:momentId>abcd2345efgh</copia:momentId>\
            <copia:origin>smoke</copia:origin>\
            <copia:genSteps rdf:datatype=\"http://www.w3.org/2001/XMLSchema#integer\">12</copia:genSteps>\
          </rdf:Description>"
@@ -232,7 +232,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let typed = store_a
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/3hyh7rwekpmq> <{COPIA}genSteps> 12 }}"
+            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}genSteps> 12 }}"
         ))
         .unwrap();
     assert!(
@@ -241,7 +241,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let ask_a = store_a
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/3hyh7rwekpmq> <{COPIA}origin> \"smoke\" }}"
+            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
         ))
         .unwrap();
     assert!(
@@ -272,7 +272,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let ask_b = store_b
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/3hyh7rwekpmq> <{COPIA}origin> \"smoke\" }}"
+            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
         ))
         .unwrap();
     assert!(

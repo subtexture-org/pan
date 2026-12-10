@@ -1,6 +1,6 @@
 //! Pan on-disk layout — the SINGLE authority for where every root lives.
 //!
-//! Follows the stack-wide `_ignore/` pocket law (goodlux, 2026-08-05): in a
+//! Follows the stack-wide `_ignore/` pocket rule: in a
 //! tool's dotdir, `_ignore/` is machine-local and gitignored; everything else
 //! is committed. git-lex already manages the `.pan/_ignore/` gitignore entry.
 //!
@@ -8,7 +8,7 @@
 //! <root>/                          soul repo: <repo>/.pan   bare store: the dir itself
 //!   pan.yml                        committable config (optional)
 //!   _ignore/                       machine-local pocket
-//!     ImageSet/<id>.nq             one file per set, the folder named for the class; the graph is rebuilt from them (moved into the pocket 2026-09-26)
+//!     ImageSet/<id>.nq             one file per set, the folder named for the class; the graph is rebuilt from them
 //!     oxigraph/                    the graph — always here, never relocated
 //!     hnsw/<model>/                vector index per embedding model — always here
 //!     media/                       DEFAULT media root; may live elsewhere (below)
@@ -18,7 +18,7 @@
 //!   │                              <volume>/<6-char store id>/pan instead — big
 //!   │                              media off the system drive while the graph
 //!   │                              stays put; the soul's folder first, Pan's
-//!   │                              room inside it (goodlux, 2026-09-05)
+//!   │                              room inside it
 //!   └── <kind>/                    image | video | audio — the media type first
 //!       ├── img/                   PIXELS: the pictures themselves and their renditions
 //!       │   ├── original/YYYY/MM/DD/<stem>.<ext>       what arrived, when it was not PNG; kept, never read again
@@ -33,20 +33,19 @@
 //!           └── embed/YYYY/MM/DD/<stem>.embed.<model>.nq (+ .npy vector, .json server answer)
 //! ```
 //!
-//! Every enrichment file is named `<source file name>.<stage>.<model>.<ext>`
-//! (goodlux, 2026-09-18): the name of the picture it is about, the stage that
-//! made it, the model that ran, and what kind of file it is. A record is
-//! N-Quads, `.nq`. For example
-//! `image/enrichment/caption/2026/09/17/20260917-042527-hembnsjs.caption.qwen3-8-27b.nq`.
+//! Every enrichment file is named `<source file name>.<stage>.<model>.<ext>`:
+//! the name of the picture it is about, the stage that made it, the model
+//! that ran, and what kind of file it is. A record is N-Quads, `.nq`. For
+//! example
+//! `image/enrichment/caption/2026/09/17/20260917-042527-abcd2345.caption.qwen3-8-27b.nq`.
 //!
-//! Pixels under `img/`, records under `enrichment/` (goodlux, 2026-09-16, the
-//! folder renamed from `data/` on 2026-09-18): one glob
-//! finds every picture, another every record, and neither has to know the
+//! Pixels under `img/`, records under `enrichment/`: one glob finds
+//! every picture, another every record, and neither has to know the
 //! other's folder names. A derived size is named by its long edge in the file
 //! name (`_512`, `_2048`), never by a role word in a folder — roles drift, a
 //! number does not. An upscaled rendition sits under `img/upscale/` by the
-//! same rule, `<stem>_<longEdge>.png` — an upscale stays PNG like the source
-//! (goodlux, 2026-09-16). `_<edge>_sq` is reserved for a square crop, when a
+//! same rule, `<stem>_<longEdge>.png` — an upscale stays PNG like the source.
+//! `_<edge>_sq` is reserved for a square crop, when a
 //! grid needs one.
 //!
 //! `<model>` in a FILE NAME is the model id with every `/` turned into `-`
@@ -166,12 +165,12 @@ impl PanLayout {
         }
     }
 
-    /// The file stem: the date and time plus the pan id, never a content hash
-    /// (goodlux, 2026-09-04): `YYYYMMDD-HHMMSS-<id>`, the time being
+    /// The file stem: the date and time plus the pan id, never a content
+    /// hash: `YYYYMMDD-HHMMSS-<id>`, the time being
     /// `pan:createdDate` in system local time, as every Pan date.
     /// Readers never parse it back — `pan:mediaPath` in the graph is the path.
     pub fn file_stem(created_date: &str, id: &str) -> String {
-        // created_date is RFC 3339 with offset: 2026-09-04T03:49:53-07:00
+        // created_date is RFC 3339 with offset: YYYY-MM-DDThh:mm:ss±hh:mm
         let digits: String = created_date
             .chars()
             .take(19)
@@ -216,7 +215,7 @@ impl PanLayout {
     /// Media-root-relative path of an upscaled rendition, named by its long
     /// edge and kept as PNG like the source:
     /// `<kind>/img/upscale/YYYY/MM/DD/<stem>_<longEdge>.png`. The place is
-    /// reserved (goodlux, 2026-09-16); no stage writes here yet.
+    /// reserved; no stage writes here yet.
     pub fn upscale_rel_path(media_kind: &str, shard: &str, stem: &str, long_edge: u32) -> String {
         Self::img_rel_path(
             media_kind,
@@ -256,21 +255,21 @@ mod tests {
     fn media_root_override_relocates_media_but_not_the_graph() {
         let l = PanLayout::resolve(
             Path::new("/soul/.pan"),
-            Some(Path::new("/Volumes/p02/_pan/abc/pan")),
+            Some(Path::new("/mnt/media/_pan/abc/pan")),
         );
         assert_eq!(
             l.oxigraph_root,
             PathBuf::from("/soul/.pan/_ignore/oxigraph")
         );
-        assert_eq!(l.media_root, PathBuf::from("/Volumes/p02/_pan/abc/pan"));
+        assert_eq!(l.media_root, PathBuf::from("/mnt/media/_pan/abc/pan"));
         assert_eq!(
             l.abs("image/img/source/2026/09/04/x.png"),
-            PathBuf::from("/Volumes/p02/_pan/abc/pan/image/img/source/2026/09/04/x.png")
+            PathBuf::from("/mnt/media/_pan/abc/pan/image/img/source/2026/09/04/x.png")
         );
     }
 
     #[test]
-    fn pixels_under_img_records_under_data() {
+    fn pixels_under_img_records_under_enrichment() {
         let stem = PanLayout::file_stem("2026-09-04T03:49:53-07:00", "k7m2p9x4");
         assert_eq!(
             stem, "20260904-034953-k7m2p9x4",
@@ -302,12 +301,12 @@ mod tests {
                 "image",
                 PanLayout::STAGE_CAPTION,
                 "2026/09/17",
-                "20260917-042527-hembnsjs",
+                "20260917-042527-abcd2345",
                 "qwen3-8-27b",
                 "nq"
             ),
-            "image/enrichment/caption/2026/09/17/20260917-042527-hembnsjs.caption.qwen3-8-27b.nq",
-            "the example goodlux gave on 2026-09-18, to the letter"
+            "image/enrichment/caption/2026/09/17/20260917-042527-abcd2345.caption.qwen3-8-27b.nq",
+            "the documented example, to the letter"
         );
         assert_eq!(
             PanLayout::enrichment_file_rel(

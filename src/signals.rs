@@ -1,6 +1,5 @@
-//! Signals pand works out itself, from what it already stores (goodlux,
-//! 2026-11-27; the signal stack spec in subtexture/docs/punctum,
-//! 2026-11-25). No model server is called:
+//! Signals pand works out itself, from what it already stores. No model
+//! server is called:
 //!
 //!   color-light   `color-light-craft-v1`, 48 numbers for every image: colour
 //!                 (OKLab), the luminance curve, palette harmony, and how
@@ -31,8 +30,8 @@ use crate::Pan;
 /// Short side the pixels are reduced to before measuring.
 const SHORT_SIDE: u32 = 256;
 /// A pose keypoint counts as seen at this score or above. rtmw-x-l's
-/// scores are not 0-1: on 300 people in s3lk13 (2026-11-27) the median was
-/// 6.3 and the 10th percentile 2.5.
+/// scores are not 0-1: over a few hundred detected people the median sat
+/// near 6 and the 10th percentile between 2 and 3.
 pub const KP_MIN: f32 = 2.0;
 /// A pose keypoint this close to the frame's edge (share of the side) is
 /// not seen.
@@ -565,8 +564,8 @@ pub fn pose_depth_geo_v1(
 ) -> Option<Vec<f32>> {
     // A keypoint outside the frame, or on its edge, is the pose model's
     // guess at a part the picture cut off: not seen. A kneeling figure cut
-    // below the knees came back with both ankles on the bottom edge (1895
-    // of 1920 px, score 3.3-3.9; s3lk13 kpexhsry, 2026-11-27).
+    // below the knees comes back with both ankles on the bottom edge, at
+    // scores above the seen threshold.
     let (mx, my) = (w as f32 * EDGE_MARGIN, h as f32 * EDGE_MARGIN);
     let (x1, y1) = (w as f32 - mx, h as f32 - my);
     let in_frame: Vec<Vec<Kp>> = persons
@@ -609,7 +608,7 @@ pub fn pose_depth_geo_v1(
     out.push(thirds.iter().map(|t| dist(focus, *t)).fold(f32::MAX, f32::min));
     let any = |ix: &[usize]| ix.iter().any(|i| seen(kps, *i).is_some());
     // Full-body needs the ankles: a kneeling figure cut off below the
-    // knees showed its knees and read as full-body (s3lk13 kpexhsry).
+    // knees shows its knees and would otherwise read as full-body.
     let tier = if any(&[15, 16]) {
         3
     } else if any(&[11, 12, 13, 14]) {

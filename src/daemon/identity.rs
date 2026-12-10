@@ -6,8 +6,8 @@
 //!
 //! When a block names a provider, every request is passed through it once,
 //! before any handler runs, and the handler can ask who the caller is
-//! (goodlux, 2026-11-16: Pan accepts identity from whatever the install
-//! provides, Subtexture's first, and stays usable without any).
+//! (Pan accepts identity from whatever the install provides, Subtexture's
+//! first, and stays usable without any).
 //!
 //! What a provider is asked for is one thing: given the request's
 //! `Authorization` header, either a caller, or "nobody said", or "someone
@@ -20,9 +20,8 @@
 //!   needs to see; treating it as no token would hide it.
 //!
 //! A caller is one value or two: who the request is for, and, when a
-//! service sent it for them, which service (goodlux, 2026-11-17: accept a
-//! service's token and say who is acting; what a grant permits is not
-//! checked yet).
+//! service sent it for them, which service (a service's token is accepted
+//! and pand says who is acting; what a grant permits is not checked yet).
 //!
 //! Nothing is refused for WHO the caller is. Which callers may read or write
 //! which store is not decided, and when it is, the check goes in
@@ -30,7 +29,7 @@
 //!
 //! THE CHECK ITSELF IS NOT PAN'S. Subtexture tokens and grants are checked
 //! by `tessera`, the library every Subtexture daemon uses, so they all check
-//! the same way (goodlux, 2026-11-19). This module chooses the provider from
+//! the same way. This module chooses the provider from
 //! config.yml and hands tessera the header. tessera also has a scope check
 //! and a named-graph read check; pand calls neither yet.
 //!
@@ -45,8 +44,8 @@ use std::sync::Arc;
 
 /// A caller whose claim was checked: who the request is for (`subject`, the
 /// identity's address exactly as the machine's key list gives it) and, when
-/// a service sent it for them, which service (`actor`). "goodlux, through
-/// subtexture-ui" and "goodlux, from a terminal" are different facts, so
+/// a service sent it for them, which service (`actor`). "alice, through
+/// some-ui" and "alice, from a terminal" are different facts, so
 /// both values are kept.
 pub use tessera::Caller;
 
@@ -164,7 +163,7 @@ mod tests {
 
     /// The key list, with the key's own address on it when `sub` is given.
     fn jwks_text(sub: Option<&str>) -> String {
-        let sub = sub.map(|s| format!(r#","sub":"{s}","username":"w4r3z""#)).unwrap_or_default();
+        let sub = sub.map(|s| format!(r#","sub":"{s}","username":"alice""#)).unwrap_or_default();
         format!(r#"{{"keys":[{{"alg":"EdDSA","crv":"Ed25519","kid":"{KID}","kty":"OKP","use":"sig","x":"{}"{sub}}}]}}"#, x_of(&key()))
     }
 
@@ -297,7 +296,7 @@ mod tests {
         let t = acting(&good_grant(), &me(), "other-ui", NOW - 10, NOW + 3600, &service_key());
         assert!(refused(&t).contains("different service"));
         // A real grant, the token speaking for someone else.
-        let other = format!("{OLD}700c5b0000000000000000000000000000000000");
+        let other = format!("{OLD}0a1b2c0000000000000000000000000000000000");
         let t = acting(&good_grant(), &other, SERVICE, NOW - 10, NOW + 3600, &service_key());
         assert!(refused(&t).contains("someone other"));
         // A grant too short to be one (a day), and one already over.
@@ -327,7 +326,7 @@ mod tests {
 
     #[test]
     fn the_address_a_token_must_carry_is_the_one_listed_with_its_key() {
-        let named = "https://repolex.ai/7r1pl3f0rc3/w4r3z/soul/Soul/w4r3z";
+        let named = "https://repolex.ai/mysquad/alice/soul/Soul/alice";
         let m = Machine::new(Some(named));
         // The listed address is accepted and is what the caller is known by.
         let t = sign(&header(), &claims(named, "subtexture", NOW - 10, NOW + 3600), &key());
@@ -343,7 +342,7 @@ mod tests {
     fn a_grant_signed_under_the_old_address_is_refused_once_the_key_lists_a_new_one() {
         let x = x_of(&service_key());
         assert!(Machine::new(None).grants("g1", &x, false).check(&good_acting()).is_ok());
-        let m = Machine::new(Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/soul/Soul/w4r3z")).grants("g1", &x, false);
+        let m = Machine::new(Some("https://repolex.ai/mysquad/alice/soul/Soul/alice")).grants("g1", &x, false);
         assert!(m.check(&good_acting()).unwrap_err().contains("different identity"));
     }
 
@@ -366,7 +365,7 @@ mod tests {
         let t = sign(&header(), &claims(&me(), "subtexture", NOW - 10, NOW + 8 * 24 * 3600), &key());
         assert!(check(&t).unwrap_err().contains("lifetime"));
         // Signed by the listed key, claiming to be another agent.
-        let other = format!("{OLD}700c5b0000000000000000000000000000000000");
+        let other = format!("{OLD}0a1b2c0000000000000000000000000000000000");
         let t = sign(&header(), &claims(&other, "subtexture", NOW - 10, NOW + 3600), &key());
         assert!(check(&t).unwrap_err().contains("different"));
         // Unsigned, saying so in its own header.

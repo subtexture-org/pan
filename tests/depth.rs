@@ -76,7 +76,7 @@ fn one_depth_run_lands_map_sidecar_record_graph_and_xmp() {
     assert!(std::fs::read(&map_abs).unwrap().starts_with(b"\x89PNG"));
     let side: serde_json::Value =
         serde_json::from_slice(&std::fs::read(map_abs.with_extension("json")).unwrap()).unwrap();
-    assert_eq!(side["provider"], "salad");
+    assert_eq!(side["provider"], "remote");
     // The server's answer is named on the reference (pan:modelReplyPath), so
     // the graph knows the file exists and a sweep can tell it from litter.
     let named = match store

@@ -9,7 +9,7 @@
 //! `uuid` box every XMP-aware reader looks for, so a rating or a note
 //! changes a few kilobytes at the tail and never moves the picture data.
 //! The first frame, for the thumbnail, comes from ffmpeg, the one outside
-//! tool video needs (goodlux, 2026-11-11: a given when working with video).
+//! tool video needs.
 
 use anyhow::{anyhow, Context, Result};
 use std::io::{Read, Seek, SeekFrom, Write};

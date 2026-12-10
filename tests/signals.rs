@@ -1,4 +1,4 @@
-//! The signals pand works out itself (`signals.rs`, goodlux 2026-11-27),
+//! The signals pand works out itself (`signals.rs`),
 //! through a real store: each reads the records another stage wrote, lands
 //! a vector in its own index under the IMAGE's id, and an image with
 //! nothing to measure gets a reference with no record, so it is done.

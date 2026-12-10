@@ -1,12 +1,11 @@
-//! pan issue #50: the caption stage wrote twenty-three properties onto the
-//! image and only seventeen reached the file. The three image scores, their
-//! critiques, the prompt path and the render information were all in the
-//! graph and absent from the XMP, because the packet builder enumerated the
-//! scene fields alone.
+//! pan issue #50: every property the caption stage writes onto the image
+//! must reach the file. The three image scores, their critiques, the prompt
+//! path and the render information are in the graph and must be in the XMP
+//! too; a packet builder that enumerates the scene fields alone drops them.
 //!
-//! This test is the gate that was missing: set every field the rosters name,
-//! then read the bytes back and fail on any one that did not survive. A field
-//! added to a roster with no path into the file fails here.
+//! This test is the gate: set every field the rosters name, then read the
+//! bytes back and fail on any one that did not survive. A field added to a
+//! roster with no path into the file fails here.
 
 use pan::{Pan, Perception, PERCEPTION_FIELDS, RENDER_REQUEST_CHUNK, STRUCTURAL_FIELDS};
 
@@ -94,7 +93,7 @@ fn every_roster_field_reaches_the_image_xmp() {
         "in the graph and missing from the image XMP: {missing:?}\n{packet}"
     );
 
-    // The six that issue #50 was raised for, named so a regression says so.
+    // The six fields of issue #50, named so a regression says so.
     for local in [
         "imageTechnicalScore",
         "imageTechnicalCritique",

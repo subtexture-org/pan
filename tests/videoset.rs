@@ -1,4 +1,4 @@
-//! VideoSets (pan.ttl 0.4.26, goodlux 2026-11-12): the clips of one film in a
+//! VideoSets (pan.ttl 0.4.26): the clips of one film in a
 //! set of their own, the same shape as an ImageSet — own file
 //! VideoSet/<id>.nq, membership as pan:relatedToId on the clip, videos only
 //! — through every door: the videoset calls, `set relatedToId=`, and a file

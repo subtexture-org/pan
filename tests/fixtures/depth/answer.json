@@ -6,5 +6,5 @@
   "height": 4,
   "model": "depth-anything/Depth-Anything-V2-Base-hf",
   "precision": "fp16-cuda",
-  "provider": "salad"
+  "provider": "remote"
 }

@@ -1,5 +1,5 @@
-//! Arrival → source: the managed store keeps ONE working format, PNG
-//! (goodlux, 2026-09-16). A JPEG, WebP, GIF or TIFF that arrives is decoded
+//! Arrival → source: the managed store keeps ONE working format, PNG.
+//! A JPEG, WebP, GIF or TIFF that arrives is decoded
 //! once and written out as PNG; the bytes as delivered are kept beside it
 //! under `img/original/` and never read again.
 //!

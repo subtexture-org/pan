@@ -1,6 +1,6 @@
 //! Facts that arrived under an older spelling of a producer's namespace are
 //! moved to the current one, in the graph and in the image's own XMP
-//! (goodlux, 2026-10-03, for the copia facts under `ontology/kit/copia/`).
+//! (for instance the copia facts under `ontology/kit/copia/`).
 
 use pan::Pan;
 

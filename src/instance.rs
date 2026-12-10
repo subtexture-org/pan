@@ -1,22 +1,20 @@
 //! The Instance node: one `pan:Instance` per store, written by pand at open.
 //!
-//! pan.ttl 0.4.1 declared the class ("one pand deployment ... written by pand
-//! at start; never authored") and nothing wrote it, so a reader asking "which
-//! mode is this store in" got silence and could not tell "not written yet"
-//! from "not in the vocabulary" (pan issue #28). Ruled by goodlux,
-//! 2026-09-17: the Instance is whatever pand is running over, so every store
-//! the daemon opens carries the daemon's Instance node, and the store answers
-//! on its own.
+//! pan.ttl declares the class as one pand deployment, written by pand at
+//! start and never authored. Without the node a reader asking "which mode is
+//! this store in" could not tell "not written yet" from "not in the
+//! vocabulary" (pan issue #28). The Instance is whatever pand is running
+//! over, so every store the daemon opens carries the daemon's Instance node,
+//! and the store answers on its own.
 //!
 //! IDENTITY. The Instance's id is the filepath to the instance: the absolute
 //! storage root the daemon runs over (the configured `media_volume`, e.g.
-//! `/Volumes/f00/_pan`), percent-encoded into one IRI segment —
-//! `<pan/Instance/%2FVolumes%2Ff00%2F_pan>`. Ruled by goodlux, 2026-09-17.
+//! `/mnt/media/_pan`), percent-encoded into one IRI segment —
+//! `<pan/Instance/%2Fmnt%2Fmedia%2F_pan>`.
 //! One daemon, one root, one id, the same in every store it opens; and
 //! `pan:fsRoot` is that same path in the clear. The encoding is lossless and
-//! never decoded on read: the segment IS the id, the path is the fact. (The
-//! first landing derived the id from the machine's hostname; that was the
-//! fork's guess and was wrong.) Not the port — a port is a setting on the
+//! never decoded on read: the segment IS the id, the path is the fact. Not
+//! the machine's hostname, and not the port — a port is a setting on the
 //! instance (`pan:listenPort`), not what the instance IS — and not the store
 //! id, which would say a store has an instance rather than an instance has
 //! stores.
@@ -52,7 +50,7 @@ pub const SOURCE_FORMAT_PNG: &str = "image/png";
 
 /// The storage root as one IRI segment: every byte outside the RFC 3986
 /// unreserved set `[A-Za-z0-9._~-]` is percent-encoded, uppercase hex, so
-/// `/Volumes/f00/_pan` becomes `%2FVolumes%2Ff00%2F_pan`. Lossless; never
+/// `/mnt/media/_pan` becomes `%2Fmnt%2Fmedia%2F_pan`. Lossless; never
 /// decoded on read.
 pub fn instance_id_from_root(root: &Path) -> String {
     let bytes = root.as_os_str().as_encoded_bytes();
@@ -191,21 +189,21 @@ mod tests {
     #[test]
     fn a_root_becomes_one_percent_encoded_segment() {
         assert_eq!(
-            instance_id_from_root(Path::new("/Volumes/f00/_pan")),
-            "%2FVolumes%2Ff00%2F_pan"
+            instance_id_from_root(Path::new("/mnt/media/_pan")),
+            "%2Fmnt%2Fmedia%2F_pan"
         );
         // A space and a non-ASCII character: every byte outside the
         // unreserved set is encoded, nothing is lost.
         assert_eq!(
-            instance_id_from_root(Path::new("/Volumes/my disk/pän")),
-            "%2FVolumes%2Fmy%20disk%2Fp%C3%A4n"
+            instance_id_from_root(Path::new("/mnt/my disk/pän")),
+            "%2Fmnt%2Fmy%20disk%2Fp%C3%A4n"
         );
         assert_eq!(instance_id_from_root(Path::new("a.b~c-d_e")), "a.b~c-d_e");
     }
 
     #[test]
     fn the_encoded_segment_survives_the_bracket_and_iri_forms_unchanged() {
-        let id = instance_id_from_root(Path::new("/Volumes/my disk/pän"));
+        let id = instance_id_from_root(Path::new("/mnt/my disk/pän"));
         let iri = format!("https://repolex.ai/pan/Instance/{id}");
         let bracket = crate::Addresses::unscoped().bracket(&iri);
         assert_eq!(bracket, format!("<pan/Instance/{id}>"));

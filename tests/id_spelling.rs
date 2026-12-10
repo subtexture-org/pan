@@ -1,5 +1,5 @@
 //! Every fact Pan writes is spelled pan: — in the image file AND in the
-//! graph (goodlux, 2026-09-17). The graph carries pan:id and pan:createdDate
+//! graph. The graph carries pan:id and pan:createdDate
 //! on the Image, and pand puts NO predicate under the git-lex or subtexture
 //! namespace anywhere in the store.
 

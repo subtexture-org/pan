@@ -1,6 +1,6 @@
 //! pand configuration — ONE file, `~/.config/pan/config.yml`, no switches.
 //!
-//! What it declares (Rob, 2026-09-03): the list of store directories this
+//! What it declares: the list of store directories this
 //! machine's one pand manages, which of them is the default, and the model
 //! endpoints pand calls. A missing file means one standalone store at
 //! `~/.pan` and no models — pand still runs, stores still land, the model
@@ -30,21 +30,20 @@ pub struct ModelEndpoint {
     pub url: String,
     /// THE MODEL'S NAME — one name, written by a person, used everywhere Pan
     /// says which model did something: `pan:enrichmentModel` in the graph and in the
-    /// file, the file name, the log line (goodlux, 2026-09-18). Lowercase
-    /// letters, digits and single dashes; no periods, no spaces, no slashes.
+    /// file, the file name, the log line. Lowercase letters, digits and
+    /// single dashes; no periods, no spaces, no slashes.
     pub model: String,
     /// The instruction sent with the image to a captioning endpoint. In the
-    /// config file this is the NAME of a plain-text file (goodlux,
-    /// 2026-09-08: the prompt text lives somewhere a person edits, not inside
-    /// YAML); after `load` it holds the file's text. Required for the caption
+    /// config file this is the NAME of a plain-text file (the prompt text
+    /// lives somewhere a person edits, not inside YAML); after `load` it
+    /// holds the file's text. Required for the caption
     /// stage. The prompt is the schema: the model answers with the property
     /// names it names.
     ///
     /// One flat folder holds every prompt, `~/.config/pan/prompts/`. A name
     /// ending `.default.md` is one Pan ships and rewrites when it ships a new
     /// version; every other name is yours and Pan never writes it. The config
-    /// names the file and pand reads that one and no other (goodlux,
-    /// 2026-09-19).
+    /// names the file and pand reads that one and no other.
     pub prompt: Option<String>,
     /// Which prompt file was read, its file name exactly as the config gave
     /// it. Not
@@ -54,9 +53,9 @@ pub struct ModelEndpoint {
     /// read the old one back.
     #[serde(skip)]
     pub prompt_path: Option<String>,
-    /// Nouns this stage always asks for, whatever the caption model said
-    /// (goodlux, 2026-09-19). The segmentation stage grounds the nouns the
-    /// caption listed; a caption that never says "person" left a photograph of
+    /// Nouns this stage always asks for, whatever the caption model
+    /// answered. The segmentation stage grounds the nouns the caption
+    /// listed; a caption that never says "person" would leave a photograph of
     /// people with no person region. These are added to every call, so person
     /// and face are found because Pan asked, not because a caption happened to
     /// mention them. Comma-separated in the config: `always: person, face`.
@@ -64,7 +63,7 @@ pub struct ModelEndpoint {
     pub always: Vec<String>,
     /// The score a region has to beat for the segmentation node to return it.
     /// The node's own default is 0.4; Pan sends what is configured so the
-    /// number that shaped a result is recorded with it (goodlux, 2026-09-19).
+    /// number that shaped a result is recorded with it.
     #[serde(default = "default_min_confidence")]
     pub min_confidence: f32,
     /// How many vertices each outline is reduced to. The node's own default
@@ -78,7 +77,7 @@ pub struct ModelEndpoint {
     /// and so do `max_tokens` / `temperature`. Pan has no opinion about the
     /// contents. Absent = nothing sent.
     pub extra_body: Option<serde_json::Value>,
-    /// Test mode (Rob, 2026-09-03): `enabled: false` keeps the stage declared
+    /// Test mode: `enabled: false` keeps the stage declared
     /// but pand never calls it — ingest still lands, `pan state` says "off",
     /// and turning it back on later picks up every image missing this model's
     /// record (the graph is the queue). Default true.
@@ -97,7 +96,7 @@ pub struct ModelEndpoint {
 
 /// The one address a stage's calls go to: a URL and, optionally, the
 /// `Authorization` header it wants. One address per stage, nothing behind
-/// it that Pan knows about (goodlux, 2026-10-08).
+/// it that Pan knows about.
 #[derive(Debug, Clone)]
 pub struct Target {
     pub url: String,
@@ -138,7 +137,7 @@ struct ConfigYml {
     stores: Vec<PathBuf>,
     default: Option<PathBuf>,
     /// Where big media lives when not on the system drive: every store's
-    /// media root becomes `<media_volume>/<store name>/media`. Absent = each
+    /// media root becomes `<media_volume>/<store name>/pan`. Absent = each
     /// store's own `_ignore/media` pocket.
     media_volume: Option<PathBuf>,
     port: Option<u16>,
@@ -171,18 +170,16 @@ pub struct DaemonConfig {
     /// The backfill floor: images created BEFORE this (RFC 3339, local offset,
     /// same shape as pan:createdDate) are never handed to a stage. Newest
     /// first still applies above it. Absent = no floor, walk everything.
-    /// (Rob, 2026-09-05: a reasonable floor is mine to pick; picked midnight
-    /// of the day the remote stages first came on.)
     pub backfill_since: Option<String>,
-    /// Retention of the model-call log, in days (goodlux, 2026-09-07: a
-    /// setting, default one month). Files older than this under
+    /// Retention of the model-call log, in days (a setting, default one
+    /// month). Files older than this under
     /// `<config dir>/logs/calls/` are removed at start and once a day.
     pub log_keep_days: u32,
     /// The identity provider this install uses; `Off` when config.yml has no
-    /// `identity:` block (goodlux, 2026-11-16).
+    /// `identity:` block.
     pub identity: super::identity::Identity,
-    /// Days a deleted media object stays in a store's trash (goodlux,
-    /// 2026-11-17: a short time to get back what should not have gone).
+    /// Days a deleted media object stays in a store's trash: a short time
+    /// to get back what should not have gone.
     pub trash_keep_days: u32,
 }
 
@@ -209,11 +206,11 @@ fn expand_home(p: &Path) -> PathBuf {
 }
 
 /// Pan's folder inside a soul's directory on the media volume:
-/// `<volume>/<6-char id>/pan/`. The soul comes first — that directory is
+/// `<volume>/<store name>/pan/`. The soul comes first — that directory is
 /// everything the soul keeps on the drive, the way its repo root is everything
 /// it keeps in git — and Pan is one room in it, a sibling for any other tool.
 /// No dot: a data drive has no documents to hide it from, and whoever opens the
-/// drive should see it (Rob, 2026-09-05).
+/// drive should see it.
 pub const MEDIA_DIR_ON_VOLUME: &str = "pan";
 
 /// `always: person, face` and `always: [person, face]` both mean the same two
@@ -245,7 +242,7 @@ where
 /// shipped one is marked by its name, `<what it does>.default.md`, and Pan
 /// rewrites it only when the text it ships differs from what is on disk — so a
 /// new version of pand carrying a new prompt replaces it and an ordinary start
-/// touches nothing (goodlux, 2026-09-19). Pan writes no other file in that
+/// touches nothing. Pan writes no other file in that
 /// folder: your own prompt is any name without `.default`, and it is yours.
 pub const SHIPPED_PROMPTS: [(&str, &str); 1] = [(
     "full-caption.default.md",
@@ -273,8 +270,7 @@ pub fn install_default_prompts(prompts_dir: &Path) -> Result<()> {
 /// The config says which prompt a stage uses by its file name:
 /// `full-caption.default.md` for the one Pan ships, or any name of your own.
 /// There is no searching and no preference order — the line names the file,
-/// the file is read, and a line that names nothing readable stops pand
-/// (goodlux, 2026-09-19).
+/// the file is read, and a line that names nothing readable stops pand.
 pub fn resolve_prompt(prompts_dir: &Path, name: &str) -> (String, PathBuf) {
     (name.to_string(), prompts_dir.join(name))
 }
@@ -284,8 +280,8 @@ pub fn resolve_prompt(prompts_dir: &Path, name: &str) -> (String, PathBuf) {
 /// characters that are not letters or digits turned into one dash.
 /// `qwen/qwen3.8-27b` is `qwen3-8-27b`; `prism-ml/ternary-bonsai-2-27b` is
 /// `ternary-bonsai-2-27b`. The label is what lands in file names and on
-/// every record; the wire name is sent to the server as written (goodlux,
-/// 2026-10-08: any OpenAI-style provider, no special spelling for Pan).
+/// every record; the wire name is sent to the server as written, so any
+/// OpenAI-style provider works with no special spelling for Pan.
 pub fn label_of(model: &str) -> String {
     let tail = model.rsplit('/').next().unwrap_or(model);
     let mut out = String::with_capacity(tail.len());
@@ -301,7 +297,7 @@ pub fn label_of(model: &str) -> String {
 
 /// A model's label, which has to survive being a file name: lowercase letters,
 /// digits and single dashes between them. No periods, no spaces, no slashes,
-/// no underscores, and never empty (goodlux, 2026-09-18).
+/// no underscores, and never empty.
 pub fn check_model_name(name: &str) -> std::result::Result<(), String> {
     if name.is_empty() {
         return Err("a model name cannot be empty".to_string());
@@ -323,15 +319,15 @@ pub fn check_model_name(name: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// The folder name on the media volume for one store: the store's name
-/// (goodlux, 2026-11-20), so a folder listing reads like the routes do.
+/// The folder name on the media volume for one store: the store's name,
+/// so a folder listing reads like the routes do.
 pub fn media_folder_name(store_id: &str) -> String {
     store_id.to_string()
 }
 
 impl DaemonConfig {
     /// The media root for one store under this config, or None for the pocket
-    /// default: `<media_volume>/<id>/pan`. The full path
+    /// default: `<media_volume>/<store name>/pan`. The full path
     /// is declared in the store's graph as `pan:mediaRoot`; nothing reads it by
     /// convention.
     pub fn media_root_for(&self, store_id: &str) -> Option<PathBuf> {
@@ -435,7 +431,7 @@ impl DaemonConfig {
             }
             // A captioning stage without a prompt is a config that cannot
             // work, and pand says so at start rather than failing one image
-            // at a time (goodlux, 2026-09-19). No default is substituted.
+            // at a time. No default is substituted.
             if stage == "caption" && m.prompt.as_deref().is_none_or(|p| p.trim().is_empty()) {
                 return Err(anyhow!(
                     "{}: the caption stage needs a `prompt:` naming a file in {}, for example `prompt: full-caption.default.md`",
@@ -571,15 +567,14 @@ mod tests {
     }
 
     #[test]
-    fn media_folder_is_the_short_prefix_of_the_full_id() {
+    fn media_folder_is_named_for_the_store() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("config.yml");
-        std::fs::write(&p, "media_volume: /Volumes/p02\n").unwrap();
+        std::fs::write(&p, "media_volume: /mnt/media\n").unwrap();
         let cfg = DaemonConfig::load_from(&p).unwrap();
-        // The folder is the store's name, as written (it once was a cut of
-        // once, at the edge), and the folder is that id unchanged.
-        let root = cfg.media_root_for("s3lk13").unwrap();
-        assert_eq!(root, PathBuf::from("/Volumes/p02/s3lk13/pan"));
+        // The folder is the store's name, as written and unchanged.
+        let root = cfg.media_root_for("alice").unwrap();
+        assert_eq!(root, PathBuf::from("/mnt/media/alice/pan"));
         assert_eq!(media_folder_name("default"), "default");
     }
 
@@ -657,8 +652,8 @@ mod tests {
         assert!(check_model_name("a--b").is_err());
     }
 
-    /// The old shape put the endpoint's string in `model:` and pand wrote it
-    /// down as the model's name. That string is now refused outright.
+    /// An endpoint's own string in `model:` is not a model's name, and is
+    /// refused outright rather than written down as one.
     #[test]
     fn the_endpoints_own_string_is_not_a_name() {
         let dir = tempfile::tempdir().unwrap();

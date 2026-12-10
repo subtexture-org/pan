@@ -1,20 +1,19 @@
 //! XMP authoring + reading for PNG media.
 //!
-//! The two-tier packet model, lifted from Pool (`pool/src/xmp.rs`):
-//!   - Pan ALWAYS authors its own `pan:` block (identity: panId / blobPath /
-//!     createdAt) on the root `<rdf:Description>`.
+//! The two-tier packet model:
+//!   - Pan ALWAYS authors its own `pan:` block (identity: `pan:id`, `pan:mediaPath`,
+//!     `pan:createdDate`) on the root `<rdf:Description>`.
 //!   - App namespaces (copia:, dc:, …) are written beside it as OPAQUE
 //!     PASSTHROUGH — Pan judges nothing about their meaning.
 //!   - Optional sub-subject Descriptions (`rdf:about="…"`) carry app-scoped
 //!     facts about parts of the media (regions etc.) — generic RDF, no
 //!     app-specific shaping here.
 //!
-//! THE ONE ENGINE CHANGE from Pool (per the Pan spec): Pool read XMP back with
-//! regexes over RDF/XML — brittle the instant any other writer appears. Pan
-//! keeps the packet SHAPE but reads with oxigraph's real RDF/XML parser
-//! ([`parse_packet`]).
+//! XMP is read back with oxigraph's real RDF/XML parser ([`parse_packet`]),
+//! never with regexes over RDF/XML, which are brittle the instant any other
+//! writer appears.
 //!
-//! NON-NEGOTIABLE INVARIANT (ported with its test): stamping metadata into a
+//! NON-NEGOTIABLE INVARIANT (held by a test): stamping metadata into a
 //! PNG preserves the PIXELS exactly, so [`image_sha256`] before == after.
 //! (`image_sha256` hashes every block of the PNG but the XMP —
 //! it is NOT an identity; identity is the assigned panId.)
@@ -30,7 +29,7 @@ use crate::config::PAN_NS;
 
 const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
-// ── Packet authoring (lifted from Pool, pan: for pool:) ────────────────────
+// ── Packet authoring ───────────────────────────────────────────────────────
 
 /// A field value: scalar or unordered multi-value (serialized as `rdf:Bag`).
 #[derive(Debug, Clone)]
@@ -69,9 +68,9 @@ fn serialize_field(prefix: &str, local: &str, value: &FieldValue, indent: &str) 
 
 /// The thumbnail reference as written in the image's XMP `pan:thumbnail`
 /// struct: the Thumbnail node's id (every reference in the file carries its
-/// own pan:id, goodlux 2026-09-16), its path relative to the media root,
+/// own pan:id), its path relative to the media root,
 /// its pixel size, and when Pan made it — the same pan:producedDate the
-/// Thumbnail node carries in the graph (pan issue #27: the file had lacked it).
+/// Thumbnail node carries in the graph (pan issue #27).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThumbRef {
     pub id: String,
@@ -92,8 +91,8 @@ pub struct ImagePacket {
     /// written: `(local name, value)`. Built from the field rosters in
     /// `Pan::image_packet_from`, never from a list kept here — a property
     /// added to a roster reaches the file with no edit in this file
-    /// (pan issue #50, 2026-09-21: six caption properties never reached the
-    /// XMP because this side enumerated only the scene fields).
+    /// (pan issue #50: a list enumerated on this side lets properties fall
+    /// short of the XMP).
     pub fields: Vec<(String, FieldValue)>,
     /// The thumbnail Pan made, with the Thumbnail node's own id.
     pub thumbnail: Option<ThumbRef>,
@@ -153,22 +152,22 @@ pub fn build_packet(p: &ImagePacket, addr: &crate::Addresses) -> String {
 
 /// Pan's own root Description: identity, size, caption, thumbnail and
 /// enrichment references as FLAT properties of the media object — the same
-/// shape the graph has and the same shape Horae's copia block uses, so a
-/// viewer labels them "Media Path", not "Image Media Path" (Rob, 2026-09-05:
-/// no wrapper struct). `rdf:about=""` is the standard Adobe form — it
+/// shape the graph has and the same shape a producer's copia block uses, so a
+/// viewer labels them "Media Path", not "Image Media Path" (no wrapper
+/// struct). `rdf:about=""` is the standard Adobe form — it
 /// resolves to the parser's base IRI, i.e. the media object. Nothing but pan:
 /// vocabulary lives here — the file carries only the pan and copia
-/// namespaces, never git-lex (goodlux, 2026-09-07). Other namespaces ride in
+/// namespaces, never git-lex. Other namespaces ride in
 /// their own Descriptions, untouched.
 ///
 /// Identity and creation time are `pan:id` and `pan:createdDate`, in the
-/// file AND in the graph — one spelling, no translation at the boundary
-/// (goodlux, 2026-09-17). pan:id is the universal id by owl:equivalentProperty
+/// file AND in the graph — one spelling, no translation at the boundary.
+/// pan:id is the universal id by owl:equivalentProperty
 /// in pan.ttl, so a git-lex or subtexture query still finds it.
 ///
 /// Every identity in the file is written in git-lex's angle-bracket form,
 /// `<pan/Image/id>` — the same text a soul writes in frontmatter — never the
-/// expanded IRI (goodlux, 2026-09-05). The form is relative to the store's
+/// expanded IRI. The form is relative to the store's
 /// root (`addr`), so the text is the same whatever root the store has.
 pub fn build_pan_description(p: &ImagePacket, addr: &crate::Addresses) -> String {
     let mut out = String::with_capacity(1024);
@@ -217,20 +216,20 @@ pub fn build_pan_description(p: &ImagePacket, addr: &crate::Addresses) -> String
     out
 }
 
-// ── PNG stamp (pixel-preserving, lifted from Pool) ──────────────────────────
+// ── PNG stamp (pixel-preserving) ────────────────────────────────────────────
 
 /// Stamp an XMP packet into PNG bytes IN MEMORY, returning the new PNG bytes.
-/// Pixels are decoded + re-encoded identically (same color type + depth), any
-/// existing XMP chunk is dropped, the new packet is written as a UTF-8 iTXt
-/// chunk. Non-XMP text chunks are preserved best-effort.
+/// The pixel chunks are carried over untouched, any existing XMP chunk is
+/// dropped, and the new packet is written as a UTF-8 iTXt chunk. Other text
+/// chunks are kept.
 ///
-/// CRITICAL for the stamp invariant: re-encoding preserves the PIXELS
-/// exactly, so `image_sha256(output) == image_sha256(input)` — a metadata edit
+/// The stamp invariant: the pixels are never decoded or re-encoded,
+/// so `image_sha256(output) == image_sha256(input)` — a metadata edit
 /// never touches the image. (The FILE bytes DO change.)
 pub fn write_packet_into_png_bytes(png_bytes: &[u8], packet: &str) -> Result<Vec<u8>> {
     // Chunk surgery, not re-encoding: every chunk the producer wrote (IDAT,
     // sdapi `parameters`, EXIF, ICC, …) is copied byte-for-byte; only the XMP
-    // chunk changes. Nothing is ever stripped (Rob, 2026-09-03).
+    // chunk changes. Nothing is ever stripped.
     crate::pngchunk::replace_xmp(png_bytes, packet)
 }
 
@@ -298,9 +297,9 @@ pub fn split_descriptions(packet: &str) -> Vec<(bool, String)> {
         let Some(c) = close else { break };
         let elem = &body[s0..c];
         // Pan's own block is the one that names a pan media object as its
-        // identity (`<pan:id>&lt;pan/Image/…&gt;`, or Video since pan.ttl
-        // 0.4.22, or Media). Files Pan wrote earlier on 2026-09-07 named it
-        // `<git-lex:id>` instead; that block is Pan's too and is replaced,
+        // identity (`<pan:id>&lt;pan/Image/…&gt;`, or Video, or Media).
+        // Files from an earlier Pan name it `<git-lex:id>` instead; that
+        // block is Pan's too and is replaced,
         // not kept as a producer's. A producer's block never names a pan
         // media object, whatever pan: fields it tries to write.
         let pan_authored = elem.contains(PAN_NS)
@@ -318,7 +317,7 @@ pub fn split_descriptions(packet: &str) -> Vec<(bool, String)> {
 /// already there and is not Pan's own (kept verbatim — the producer's copia
 /// block, an Adobe block, anything), then Pan's root Description. Standard
 /// XMP wrapping. Pan never adds a third party's metadata; whatever is in the
-/// file when it arrives is what travels (Rob, 2026-09-04).
+/// file when it arrives is what travels.
 pub fn compose_packet(existing: Option<&str>, pan_description: &str) -> String {
     let mut out = String::with_capacity(2048);
     out.push_str("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
@@ -348,7 +347,7 @@ pub fn compose_packet(existing: Option<&str>, pan_description: &str) -> String {
 /// stray pan:/git-lex: predicate.
 ///
 /// A packet that is not well-formed RDF/XML is an error — the caller refuses
-/// the file (same rule Rob set for the copia block: reject malformed, never
+/// the file (the same rule as for the copia block: reject malformed, never
 /// repair, never store what the graph cannot say). No `<rdf:RDF>` at all is
 /// also an error: an XMP chunk with no RDF is not XMP.
 pub fn load_packet_statements(
@@ -362,7 +361,7 @@ pub fn load_packet_statements(
     // store's paths and records) and a git-lex:id some older writer put in
     // the file (identity of that store, never this object's). Everything else a
     // producer asserts loads as written — Pan builds no rules around what a
-    // particular producer happens to send (Rob, 2026-09-07); a wrong subject
+    // particular producer happens to send; a wrong subject
     // in a producer's block is the producer's to fix.
     let kept: Vec<oxigraph::model::Quad> = all
         .into_iter()
@@ -472,17 +471,15 @@ fn parse_producer_quads(packet: &str, media_iri: &str) -> Result<Vec<oxigraph::m
         .context("read packet quads")
 }
 
-/// The pan: fields a producer may write: pan:relatedToId (pan.ttl v0.3.1;
-/// goodlux ruled on 2026-09-04 that Horae sends
-/// pan:relatedToId=<copia/Moment/id>) and pan:mediaCreatedDate (pan.ttl
-/// 0.4.19; goodlux, 2026-09-24: when the media was made is the producer's
-/// to say, and the Pool migration says it from the file name). Every other
+/// The pan: fields a producer may write: pan:relatedToId (a producer sends
+/// pan:relatedToId=<copia/Moment/id>) and pan:mediaCreatedDate (when the
+/// media was made is the producer's to say). Every other
 /// pan: statement from a producer is a previous store's and stays out, and
 /// so does a git-lex:id (identity of that store, never this object's).
 fn producer_predicate_allowed(p: &str) -> bool {
     let git_lex_id = format!("{}id", crate::config::GIT_LEX_NS);
-    // pan:renderRequestDate joined them in pan.ttl 0.4.25 (goodlux,
-    // 2026-11-12): when the render was asked for is the producer's to say.
+    // pan:renderRequestDate is a third: when the render was requested is
+    // the producer's to say.
     p == format!("{PAN_NS}relatedToId")
         || p == format!("{PAN_NS}mediaCreatedDate")
         || p == format!("{PAN_NS}renderRequestDate")
@@ -492,7 +489,7 @@ fn producer_predicate_allowed(p: &str) -> bool {
 /// A reference written the git-lex way — `<copia/Moment/x>` as a field
 /// value, exactly as frontmatter writes it — becomes the IRI in the graph,
 /// so the join is an edge, not a string. The file keeps the text. Applies
-/// to pan:relatedToId (the ruled field) and to git-lex:relatedToId (the
+/// to pan:relatedToId (Pan's field) and to git-lex:relatedToId (the
 /// universal one) alike. A parsed packet has no graph of its own: what a
 /// producer says lands in Pan's one named graph with everything else. A
 /// reference resolves against the store's root: `<copia/Moment/x>` is the
@@ -506,8 +503,8 @@ fn finish_producer_quads(
     quads
         .into_iter()
         .map(|q| {
-            // A date is an xsd:dateTime in the graph, never text (goodlux,
-            // 2026-11-15). XMP carries the producer's dates as plain text,
+            // A date is an xsd:dateTime in the graph, never text. XMP
+            // carries the producer's dates as plain text,
             // so the declared type is put on here, the one place every
             // arriving statement passes. The text is left as it came: the
             // caller's RFC3339 check still refuses what is not a date.
@@ -565,12 +562,11 @@ fn finish_producer_quads(
         .collect()
 }
 
-// ── Packet reading — the REAL RDF parser (the change from Pool) ─────────────
+// ── Packet reading — the REAL RDF parser ────────────────────────────────────
 
 /// One object of a fact, preserving whether it was an IRI or a literal — so
 /// `rdf:type` and other IRI-valued predicates survive ingest as IRIs rather
-/// than degrading to string literals (the round-trip corruption the review
-/// caught).
+/// than degrading to string literals (a round-trip corruption).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObjTerm {
     Iri(String),
@@ -610,9 +606,9 @@ pub type StructBags = Vec<(String, Vec<Vec<(String, ObjTerm)>>)>;
 
 /// Parse an XMP packet with oxigraph's real RDF/XML parser.
 ///
-/// Keeps Pool's SHAPE (one block per Description, subject-scoped so region
-/// sub-subjects never clobber the root) but swaps the regex ENGINE for a real
-/// parser: namespaces, attribute forms, CDATA, and foreign writers all behave.
+/// One block per Description, subject-scoped so region sub-subjects never
+/// clobber the root. A real parser, not a regex: namespaces, attribute
+/// forms, CDATA, and foreign writers all behave.
 ///
 /// `rdf:Bag`/`rdf:Seq` containers are flattened to their member values in
 /// order. Predicates come back as full IRIs (namespace expansion is the
@@ -881,9 +877,9 @@ const XMP_BASE: &str = "https://repolex.ai/ontology/pan/xmp-root";
 /// Re-declare every namespace prefix the packet defines onto the `<rdf:RDF>`
 /// element, so a prefix declared inside one element is usable by its SIBLINGS.
 ///
-/// Why this exists: Pool wrote `xmlns:copia=` on the root `<rdf:Description>`
-/// only, then used `copia:` in the sibling Descriptions that carry regions and
-/// poses. XML scopes a declaration to the element it appears on and that
+/// Why this exists: the predecessor store wrote `xmlns:copia=` on the root
+/// `<rdf:Description>` only, then used `copia:` in the sibling Descriptions
+/// that carry regions and poses. XML scopes a declaration to the element it appears on and that
 /// element's descendants — siblings are NOT covered — so those packets are
 /// strictly malformed. Lenient tools (exiftool) accept them; a real RDF parser
 /// refuses the whole document, which would mean importing a legacy image with
@@ -1037,8 +1033,7 @@ fn obj_term(t: &Term) -> ObjTerm {
 /// The XMP is the one exclusion because Pan writes it. Pan rewrites that
 /// block every time a stage finishes, and a hash that changed each time Pan
 /// touched its own metadata would say nothing about the picture. Leaving it
-/// out means the hash is fixed from the moment the file is stored
-/// (goodlux, 2026-09-21).
+/// out means the hash is fixed from the moment the file is stored.
 ///
 /// NOT an identity. Identity is `pan:id`, assigned once at ingest. This says
 /// whether two files hold the same thing — the same picture arriving again
@@ -1118,7 +1113,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// A packet as a producer (Horae) writes it into the file before Pan ever
+    /// A packet as a producer writes it into the file before Pan ever
     /// sees it: standard wrapping, one copia Description about the Moment.
     fn producer_packet(descriptions: &str) -> String {
         format!(
@@ -1136,8 +1131,8 @@ pub(crate) mod tests {
         // copia one untouched and typed.
         const COPIA: &str = "https://repolex.ai/ontology/copia/";
         let copia_block = format!(
-            "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/3hyh7rwekpmq\" xmlns:copia=\"{COPIA}\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n\
-               <copia:momentId>3hyh7rwekpmq</copia:momentId>\n\
+            "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n\
+               <copia:momentId>abcd2345efgh</copia:momentId>\n\
                <copia:sceneMood>calm &amp; &lt;bright&gt;</copia:sceneMood>\n\
                <copia:genSteps rdf:datatype=\"http://www.w3.org/2001/XMLSchema#integer\">12</copia:genSteps>\n\
                <git-lex:createdDate rdf:datatype=\"http://www.w3.org/2001/XMLSchema#dateTime\">2026-09-03T23:54:18-07:00</git-lex:createdDate>\n\
@@ -1194,7 +1189,7 @@ pub(crate) mod tests {
         );
         let moment = parsed
             .iter()
-            .find(|p| p.subject.as_deref() == Some("https://repolex.ai/copia/Moment/3hyh7rwekpmq"))
+            .find(|p| p.subject.as_deref() == Some("https://repolex.ai/copia/Moment/abcd2345efgh"))
             .expect("copia Description is its own subject");
         assert_eq!(
             vals(&moment.facts, &format!("{COPIA}sceneMood")),
@@ -1236,16 +1231,16 @@ pub(crate) mod tests {
 
     #[test]
     fn pan_related_to_id_from_a_producer_is_the_one_pan_field_let_through() {
-        // Horae's line, as Rob ruled it ("pan:relatedToId=<copia/Moment/id>"):
+        // A producer's line, `pan:relatedToId=<copia/Moment/id>`, sits
         // on the "this file" Description, in Pan's namespace. Every other pan:
         // statement from a producer still stays out.
         let arrived = producer_packet(
             "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\">\
-               <pan:relatedToId>&lt;copia/Moment/t8mjvhwszff9-3-4&gt;</pan:relatedToId>\
+               <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-3-4&gt;</pan:relatedToId>\
                <pan:mediaPath>somewhere/else.png</pan:mediaPath>\
              </rdf:Description>",
         );
-        let image = "https://repolex.ai/pan/Image/pgtby2ft";
+        let image = "https://repolex.ai/pan/Image/wxyz2345";
         let quads = load_packet_statements(&arrived, image, &crate::Addresses::unscoped()).unwrap();
         let edge = quads
             .iter()
@@ -1254,7 +1249,7 @@ pub(crate) mod tests {
         assert_eq!(edge.subject.to_string(), format!("<{image}>"));
         assert_eq!(
             edge.object.to_string(),
-            "<https://repolex.ai/copia/Moment/t8mjvhwszff9-3-4>",
+            "<https://repolex.ai/copia/Moment/abcd2345efgh-3-4>",
             "resolved to the IRI"
         );
         assert!(
@@ -1270,10 +1265,10 @@ pub(crate) mod tests {
         // The universal form is resolved the same way.
         let arrived = producer_packet(
             "<rdf:Description rdf:about=\"\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\
-               <git-lex:relatedToId>&lt;copia/Moment/t8mjvhwszff9-3-4&gt;</git-lex:relatedToId>\
+               <git-lex:relatedToId>&lt;copia/Moment/abcd2345efgh-3-4&gt;</git-lex:relatedToId>\
              </rdf:Description>",
         );
-        let image = "https://repolex.ai/pan/Image/pgtby2ft";
+        let image = "https://repolex.ai/pan/Image/wxyz2345";
         let quads = load_packet_statements(&arrived, image, &crate::Addresses::unscoped()).unwrap();
         let edge = quads
             .iter()
@@ -1286,7 +1281,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             edge.object.to_string(),
-            "<https://repolex.ai/copia/Moment/t8mjvhwszff9-3-4>",
+            "<https://repolex.ai/copia/Moment/abcd2345efgh-3-4>",
             "the bracket form is resolved to the IRI: an edge, not a string"
         );
         // Something that only looks like a reference stays what it was.
@@ -1311,7 +1306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn parses_standard_adobe_root_description() {
-        // The real-world case the review caught: a packet whose root uses
+        // A real-world case: a packet whose root uses
         // rdf:about="" (standard Adobe/XMP form) must parse, not error.
         let packet = format!(
             "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
@@ -1358,12 +1353,12 @@ pub(crate) mod tests {
 mod legacy_tests {
     use super::*;
 
-    /// Pool's real defect, reproduced exactly: `xmlns:copia` declared on the
+    /// The predecessor store's defect, reproduced: `xmlns:copia` declared on the
     /// root Description only, then used by a SIBLING Description. Strictly
     /// malformed; lenient readers accept it. If Pan refused these, importing a
     /// legacy image would silently yield an image with no metadata rather than
     /// one with all of it.
-    const POOL_SHAPE: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+    const LEGACY_SHAPE: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description rdf:about="" xmlns:copia="https://repolex.ai/ontology/copia/">
@@ -1380,7 +1375,7 @@ mod legacy_tests {
 
     #[test]
     fn out_of_scope_prefix_is_repaired_not_refused() {
-        let parsed = parse_packet(POOL_SHAPE).expect("legacy packet must parse");
+        let parsed = parse_packet(LEGACY_SHAPE).expect("legacy packet must parse");
         let root = parsed.iter().find(|p| p.subject.is_none()).expect("root");
         assert!(
             root.facts
@@ -1405,7 +1400,7 @@ mod legacy_tests {
     #[test]
     fn a_prefix_bound_two_ways_is_left_alone() {
         // Genuine ambiguity must not be silently resolved in our favour.
-        let ambiguous = POOL_SHAPE.replace(
+        let ambiguous = LEGACY_SHAPE.replace(
             r#"<rdf:Description rdf:about="Sam3Region:wolf/01">"#,
             r#"<rdf:Description rdf:about="Sam3Region:wolf/01" xmlns:copia="https://example.com/other/">"#,
         );
@@ -1433,12 +1428,12 @@ mod flat_block_tests {
     #[test]
     fn pan_block_is_flat_and_every_id_is_in_bracket_form() {
         let p = ImagePacket {
-            iri: "https://repolex.ai/pan/Image/altocnif".into(),
+            iri: "https://repolex.ai/pan/Image/abcd2345".into(),
             created_date: "2026-09-05T00:00:09-07:00".into(),
             fields: vec![
                 (
                     "mediaPath".into(),
-                    FieldValue::Scalar("image/2026/09/05/20260905-000009-altocnif.png".into()),
+                    FieldValue::Scalar("image/2026/09/05/20260905-000009-abcd2345.png".into()),
                 ),
                 (
                     "shortCaption".into(),
@@ -1459,7 +1454,7 @@ mod flat_block_tests {
             ],
             thumbnail: Some(ThumbRef {
                 id: "th2umb02".into(),
-                path: "image/img/jpg/2026/09/05/20260905-000009-altocnif_512.jpg".into(),
+                path: "image/img/jpg/2026/09/05/20260905-000009-abcd2345_512.jpg".into(),
                 width: 341,
                 height: 512,
                 produced_date: "2026-09-05T00:00:09-07:00".into(),
@@ -1467,9 +1462,9 @@ mod flat_block_tests {
             enrichment: vec![(
                 "captionData".into(),
                 vec![crate::enrich::EnrichmentRef {
-                    id: "jz55pu47".into(),
+                    id: "enri2345".into(),
                     model: "qwen/qwen3.8-27b".into(),
-                    path: "caption/2026/09/05/altocnif.xml".into(),
+                    path: "caption/2026/09/05/abcd2345.xml".into(),
                     count: None,
                     produced_date: "2026-09-05T10:02:40-07:00".into(),
                     model_reply_path: None,
@@ -1480,11 +1475,11 @@ mod flat_block_tests {
         let desc = build_pan_description(&p, &crate::Addresses::unscoped());
         assert!(!desc.contains("<pan:image"), "no wrapper struct: {desc}");
         assert!(
-            desc.contains("<pan:id>&lt;pan/Image/altocnif&gt;</pan:id>"),
+            desc.contains("<pan:id>&lt;pan/Image/abcd2345&gt;</pan:id>"),
             "image id in bracket form: {desc}"
         );
         assert!(
-            desc.contains("<pan:id>&lt;pan/Enrichment/jz55pu47&gt;</pan:id>"),
+            desc.contains("<pan:id>&lt;pan/Enrichment/enri2345&gt;</pan:id>"),
             "enrichment id in bracket form: {desc}"
         );
         assert!(
@@ -1541,7 +1536,7 @@ mod flat_block_tests {
         );
         // Flat fields sit directly on the Description.
         assert!(desc.contains(
-            "      <pan:mediaPath>image/2026/09/05/20260905-000009-altocnif.png</pan:mediaPath>"
+            "      <pan:mediaPath>image/2026/09/05/20260905-000009-abcd2345.png</pan:mediaPath>"
         ));
         // And the whole thing still parses, with mediaPath on the root subject.
         let packet = compose_packet(None, &desc);
@@ -1553,7 +1548,7 @@ mod flat_block_tests {
             .filter(|(p, _)| p == &format!("{PAN_NS}mediaPath"))
             .flat_map(|(_, v)| v.iter().map(|t| t.value().to_string()))
             .collect();
-        assert_eq!(mp, vec!["image/2026/09/05/20260905-000009-altocnif.png"]);
+        assert_eq!(mp, vec!["image/2026/09/05/20260905-000009-abcd2345.png"]);
     }
 
     #[test]
@@ -1582,12 +1577,12 @@ mod flat_block_tests {
             return;
         };
         let desc = build_pan_description(&ImagePacket {
-            iri: "https://repolex.ai/pan/Image/altocnif".into(),
+            iri: "https://repolex.ai/pan/Image/abcd2345".into(),
             created_date: "2026-09-05T00:00:09-07:00".into(),
             fields: vec![
                 (
                     "mediaPath".into(),
-                    FieldValue::Scalar("image/2026/09/05/20260905-000009-altocnif.png".into()),
+                    FieldValue::Scalar("image/2026/09/05/20260905-000009-abcd2345.png".into()),
                 ),
                 ("mediaType".into(), FieldValue::Scalar("image/png".into())),
                 ("width".into(), FieldValue::Scalar("1280".into())),
@@ -1604,7 +1599,7 @@ mod flat_block_tests {
             ],
             thumbnail: Some(ThumbRef {
                 id: "th3umb03".into(),
-                path: "image/img/jpg/2026/09/05/20260905-000009-altocnif_512.jpg".into(),
+                path: "image/img/jpg/2026/09/05/20260905-000009-abcd2345_512.jpg".into(),
                 width: 341,
                 height: 512,
                 produced_date: "2026-09-05T00:00:09-07:00".into(),
@@ -1612,9 +1607,9 @@ mod flat_block_tests {
             enrichment: vec![(
                 "captionData".into(),
                 vec![crate::enrich::EnrichmentRef {
-                    id: "jz55pu47".into(),
+                    id: "enri2345".into(),
                     model: "qwen/qwen3.8-27b".into(),
-                    path: "caption/2026/09/05/altocnif.xml".into(),
+                    path: "caption/2026/09/05/abcd2345.xml".into(),
                     count: None,
                     produced_date: "2026-09-05T10:02:40-07:00".into(),
                     model_reply_path: None,
@@ -1622,7 +1617,7 @@ mod flat_block_tests {
                 }],
             )],
         }, &crate::Addresses::unscoped());
-        let copia = "<rdf:Description rdf:about=\"\" xmlns:copia=\"https://repolex.ai/ontology/copia/\" xmlns:pan=\"https://repolex.ai/ontology/pan/\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n  <copia:momentId>296pm7ygm6np-1-4</copia:momentId>\n  <copia:seed>4123927538</copia:seed>\n  <git-lex:createdDate>2026-09-04T21:31:34-07:00</git-lex:createdDate>\n  <pan:relatedToId>&lt;copia/Moment/296pm7ygm6np-1-4&gt;</pan:relatedToId>\n</rdf:Description>";
+        let copia = "<rdf:Description rdf:about=\"\" xmlns:copia=\"https://repolex.ai/ontology/copia/\" xmlns:pan=\"https://repolex.ai/ontology/pan/\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n  <copia:momentId>abcd2345efgh-1-4</copia:momentId>\n  <copia:seed>1234567890</copia:seed>\n  <git-lex:createdDate>2026-09-04T21:31:34-07:00</git-lex:createdDate>\n  <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-1-4&gt;</pan:relatedToId>\n</rdf:Description>";
         let arrived = format!(
             "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n{copia}\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
         );

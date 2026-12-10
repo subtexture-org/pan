@@ -1,14 +1,13 @@
 //! `image_sha256` hashes every block of a PNG except its XMP.
 //!
-//! goodlux, 2026-09-21: everything that is not XMP gets hashed. So the hash
-//! must move when any part of the file that is not Pan's own metadata moves,
-//! and must stay put when Pan rewrites that metadata.
+//! Everything that is not XMP gets hashed. So the hash must move when any
+//! part of the file that is not Pan's own metadata moves, and must stay put
+//! when Pan rewrites that metadata.
 //!
 //! The three fixtures are the same picture saved three ways — 8-bit RGB, the
-//! same with an alpha channel, and the same at 16 bits. Until today they were
-//! required to hash IDENTICALLY, because the hash normalised everything down
-//! to 8-bit RGB to match another program byte for byte. Nobody asked for that
-//! rule and it threw away real information.
+//! same with an alpha channel, and the same at 16 bits. They must hash three
+//! DIFFERENT ways: normalising everything down to 8-bit RGB before hashing
+//! would throw away real information.
 
 use pan::xmp::{image_sha256, write_packet_into_png_bytes};
 use std::path::PathBuf;

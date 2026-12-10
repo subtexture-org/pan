@@ -1,5 +1,4 @@
-//! ImageSets over the Pan core (issue #4; pan.ttl 0.4.2, goodlux 2026-09-16;
-//! renamed from Photoset, pan.ttl 0.4.7, goodlux 2026-09-17): a set is three
+//! ImageSets over the Pan core (issue #4; pan.ttl 0.4.7): a set is three
 //! facts in its own file and in the graph; membership is pan:relatedToId on
 //! the image, in the graph AND in the image's XMP; the graph is rebuilt from
 //! ImageSet/*.nq on open; only a pan:Image may be a member.
@@ -317,7 +316,7 @@ fn deleting_a_member_leaves_the_set_and_takes_every_stage_file() {
         )
         .unwrap();
     let mut details = serde_json::Map::new();
-    details.insert("provider".into(), "salad".into());
+    details.insert("provider".into(), "remote".into());
     let embed_rel = store
         .write_embedding(&a.id, "idx", "idx", &[0.1, 0.2, 0.3, 0.4], &details)
         .unwrap();
@@ -372,7 +371,7 @@ fn deleting_a_member_leaves_the_set_and_takes_every_stage_file() {
 
 #[test]
 fn deleting_a_set_unlinks_every_member_and_removes_the_set_file_and_node() {
-    // goodlux, 2026-11-12: a set can be destroyed. Every member loses its link
+    // A set can be destroyed. Every member loses its link
     // (graph and file); the set's node and file go; other sets are untouched.
     let dir = tempfile::tempdir().unwrap();
     let store = open_at(dir.path());
@@ -411,7 +410,7 @@ fn deleting_a_set_unlinks_every_member_and_removes_the_set_file_and_node() {
     assert_eq!(store.imageset_members(&keeper).unwrap().len(), 1);
 }
 
-/// Filling a set many at a time (2026-11-25, the origin back-fill): each
+/// Filling a set many at a time: each
 /// image written as a single add would be, counted rather than listed, and
 /// an id that is no image here named back.
 #[test]

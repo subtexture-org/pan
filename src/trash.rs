@@ -1,6 +1,6 @@
 //! The trash: where a deleted media object waits before it is gone.
 //!
-//! Deleting an image or a video does not destroy it (goodlux, 2026-11-17).
+//! Deleting an image or a video does not destroy it.
 //! Everything that belongs to it and to nothing else is moved out of the
 //! store into `<store>/_ignore/trash/<id>/`:
 //!
@@ -359,7 +359,7 @@ impl Pan {
         }
         self.changed();
         // A set that was deleted while this sat in the trash: the restored
-        // object still says it belongs to it. Said, not repaired.
+        // object still says it belongs to it. Reported, not repaired.
         let mut missing_sets = Vec::new();
         for set in &note.sets {
             let bare = bare_id(set);

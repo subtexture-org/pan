@@ -1,14 +1,14 @@
 //! One `pan:Instance` per store, written by the daemon at open (pan issue
-//! #28; goodlux, 2026-09-17: the Instance is whatever pand is running over,
-//! and its id is the filepath to the instance — the storage root).
+//! #28): the Instance is whatever pand is running over, and its id is the
+//! filepath to the instance — the storage root.
 
 use std::path::{Path, PathBuf};
 
 use pan::instance::InstanceFacts;
 use pan::{Pan, QueryResults};
 
-const ROOT: &str = "/Volumes/f00/_pan";
-const ROOT_ID: &str = "%2FVolumes%2Ff00%2F_pan";
+const ROOT: &str = "/mnt/media/_pan";
+const ROOT_ID: &str = "%2Fmnt%2Fmedia%2F_pan";
 
 fn facts(root: &str, port: u16) -> InstanceFacts {
     InstanceFacts {

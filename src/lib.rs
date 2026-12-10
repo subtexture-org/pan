@@ -3,20 +3,21 @@
 //!
 //! What this crate holds is ONE store (`Pan`). `pand` (src/daemon) opens
 //! every store on the machine and is the only writer; `pan` (the CLI) and
-//! Horae are its clients; git-lex reads the stores through the pan kit.
+//! producers are its clients; git-lex reads the stores through the pan kit.
 //!
-//! Rules the code lives by (Rob, 2026-09-03), in the order they bite:
+//! Rules the code lives by, in the order they bite:
 //! - Everything Pan says is declared in ontology/pan.ttl FIRST. No predicate
 //!   is emitted that the ontology does not declare.
 //! - Identity is `pan:id`, the Thing's IRI, spelled pan: in the graph as in
-//!   the file (the universal id by owl:equivalentProperty; goodlux, 2026-09-17)
+//!   the file (the universal id by owl:equivalentProperty)
 //!   `https://repolex.ai/pan/Image/<id>`, assigned once, never content-derived.
 //!   A store that belongs to a squad and user carries them in every address,
 //!   `https://repolex.ai/<squad>/<user>/pan/Image/<id>` (see `address.rs`).
-//! - Facts live in the DEFAULT graph. No graph names.
+//! - Every fact sits in the store's one named graph, `pan/NamedGraph/pan`,
+//!   and a query with no GRAPH clause sees it.
 //! - Ingest order: bytes on disk (with Pan's XMP written into them) → thumbnail
 //!   → ONE graph transaction. An object exists only after that commit.
-//! - Pan writes its own block AND the producer's copia block into the image
+//! - Pan writes its own block AND the producer's own block into the image
 //!   XMP, standard RDF-in-XMP, and never strips anything the image arrived
 //!   with. Pixels are never touched (chunk surgery, no re-encode).
 //! - Every `*Date` is RFC3339 in system local time.
@@ -57,16 +58,6 @@ pub mod wire;
 pub mod work;
 pub mod xmp;
 
-/// Take a mutex, recovering if a previous holder panicked.
-///
-/// A poisoned mutex means some thread panicked while holding it. The default
-/// `lock().unwrap()` turns that one panic into a panic on every later lock, so
-/// one bad stage answer would take the whole daemon down. Every mutex in pand
-/// guards state that stays usable after a panic — in-memory vector-index
-/// handles, the per-stage attempt map, a hold map, an open log file — and
-/// pand is the single writer, so nothing else can have half-applied a change.
-/// Recover the guard, say so once per call site in the log, and carry on.
-/// (m4rq's rlex audit of pan, 2026-09-17.)
 /// Whether a query declares a BASE of its own, outside its strings.
 fn has_base(sparql: &str) -> bool {
     let mut quote: Option<char> = None;
@@ -103,6 +94,15 @@ fn has_base(sparql: &str) -> bool {
     false
 }
 
+/// Take a mutex, recovering if a previous holder panicked.
+///
+/// A poisoned mutex means some thread panicked while holding it. The default
+/// `lock().unwrap()` turns that one panic into a panic on every later lock, so
+/// one bad stage answer would take the whole daemon down. Every mutex in pand
+/// guards state that stays usable after a panic — in-memory vector-index
+/// handles, the per-stage attempt map, a hold map, an open log file — and
+/// pand is the single writer, so nothing else can have half-applied a change.
+/// Recover the guard, say so once per call site in the log, and carry on.
 pub fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| {
         tracing::warn!(
@@ -120,8 +120,8 @@ pub use layout::PanLayout;
 
 /// The Pan base ontology, shipped with the binary; NOT loaded into the media graph.
 pub const PAN_ONTOLOGY_TTL: &str = include_str!("../ontology/pan.ttl");
-/// The base ontology pan.ttl stands on, shipped with every Pan install
-/// (goodlux, 2026-11-16): pan.ttl names subtexture: and nothing else.
+/// The base ontology pan.ttl stands on, shipped with every Pan install:
+/// pan.ttl names subtexture: and nothing else.
 pub const SUBTEXTURE_ONTOLOGY_TTL: &str = include_str!("../ontology/subtexture.ttl");
 
 /// The names of the base ontology. Nothing is stored under them: they are
@@ -156,7 +156,7 @@ pub fn ontology_version() -> &'static str {
 }
 
 /// Write the ontology this binary was built with to `<dir>/pan.ttl` so other
-/// systems on the machine can read Pan's vocabulary (goodlux, 2026-09-16: the
+/// systems on the machine can read Pan's vocabulary (the
 /// machine-wide config directory, not a store — one machine holds many stores
 /// and none of them is the ontology's home). Rewritten at every start, so the
 /// file always matches the running pand. Returns the path written.
@@ -171,9 +171,9 @@ pub fn write_ontology_copy(dir: &Path) -> Result<PathBuf> {
 
 pub(crate) const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 /// Every spelling of the universal identity a Pan node may have been given
-/// by an earlier binary. Pan writes only `pan:id` (goodlux, 2026-09-17); the
-/// other two are `owl:equivalentProperty` bridges in pan.ttl and are what a
-/// store from before that ruling still carries.
+/// by an earlier binary. Pan writes only `pan:id`; the other two are
+/// `owl:equivalentProperty` bridges in pan.ttl and are what a store written
+/// by an older binary may still carry.
 const IDENTITY_PREDICATES: [&str; 3] = [
     "https://repolex.ai/ontology/pan/id",
     "https://repolex.ai/ontology/git-lex/id",
@@ -232,12 +232,12 @@ pub(crate) struct Belongings {
 /// Write a file so that no reader ever sees it half done: bytes go to
 /// `.<name>.partial` beside the target, then one `rename` puts it in place
 /// (atomic on the same volume). A viewer watching the folder as images land
-/// (Xee³, 2026-09-04) was reading a 3 MB PNG mid-write and showing Horae's
+/// would otherwise read a large PNG mid-write and show the producer's
 /// block, which comes first in the packet, without Pan's, which comes last.
 ///
 /// Each write has its own `.partial`. Two stages finishing one image at the
 /// same moment both rewrite its file; with one shared `.partial` name the
-/// second found it already renamed away ("No such file or directory"), and
+/// second would find it already renamed away ("No such file or directory"), and
 /// the two could write into one file at once.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -262,7 +262,7 @@ pub const PRODUCER_DATES: [&str; 2] = ["mediaCreatedDate", "renderRequestDate"];
 
 /// The date properties of pan.ttl, every one stored as `xsd:dateTime`, the
 /// type declared for it, by every route and in every file Pan writes
-/// (goodlux, 2026-11-15: a date is a dateTime in the graph, never text; text
+/// (a date is a dateTime in the graph, never text; text
 /// sorts by its characters, so two dates either side of a clock change order
 /// wrongly, and text and typed values of one property sort apart). The
 /// producer's two dates and Pan's own four. `retype_dates` brings what a
@@ -338,8 +338,8 @@ pub fn gen_pan_id() -> String {
 /// A caller-supplied id reaches filesystem paths — reject anything that is
 /// not a bare token before it touches `Path::join`. The length bound keeps
 /// `<id>.nq` and `YYYYMMDD-HHMMSS-<id>.png` under the 255-byte file name
-/// limit; a set named by a producer can be long (goodlux, 2026-09-24: the
-/// Pool's set names, up to about 100 characters, are the ImageSet ids).
+/// limit; a set named by a producer can be long (a producer's set
+/// names, up to about 100 characters, are the ImageSet ids).
 pub(crate) fn validate_pan_id(id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 200 {
         return Err(anyhow!("invalid id {id:?}"));
@@ -360,7 +360,7 @@ pub(crate) fn validate_pan_id(id: &str) -> Result<()> {
 pub(crate) fn media_class(media_type: &str) -> &str {
     match media_type.split('/').next() {
         Some("image") => "Image",
-        // pan.ttl 0.4.22 (goodlux, 2026-11-10): MP4 and MOV are pan:Video.
+        // pan.ttl 0.4.22: MP4 and MOV are pan:Video.
         Some("video") => "Video",
         _ => "Media",
     }
@@ -413,7 +413,7 @@ fn term_str(t: &Term) -> String {
 }
 
 /// One vector index: usearch HNSW + the id↔key bijection sidecar
-/// (`keymap.json`). Lifted from Pool. Lives at `<hnsw_root>/<name>/`; dim is
+/// (`keymap.json`). Lives at `<hnsw_root>/<name>/`; dim is
 /// fixed by the first insert and, for an existing index, by the file.
 struct VectorIndex {
     dim: usize,
@@ -522,10 +522,9 @@ impl VectorIndex {
 
     /// Write the index and its key map so that a kill at any moment leaves
     /// the pair on disk whole: each goes to `.<name>.partial` beside its
-    /// target, then one rename puts it in place. Until 2026-11-10 the index
-    /// was written in place, and a SIGTERM during a save cut a 406 MB face
-    /// index short at 336 MB; every write to it failed from then on (goodlux's
-    /// lUX store). The index goes first and the key map second: a crash
+    /// target, then one rename puts it in place. Written in place, a
+    /// SIGTERM during a save would cut the index short, and every write to it
+    /// would fail from then on. The index goes first and the key map second: a crash
     /// between the two leaves a vector under a key the map does not name,
     /// which search skips and a rebuild drops. The other order would leave an
     /// id the map names but the index lacks, and that node would never be
@@ -706,7 +705,7 @@ pub struct PutResult {
     pub height: Option<u32>,
     /// False = the bytes could not be decoded as an image (still stored).
     pub thumbnail: bool,
-    /// Statements read from the XMP the file arrived with (a producer's copia
+    /// Statements read from the XMP the file arrived with (a producer's own
     /// block, an Adobe block, …) and loaded into the graph.
     pub statements: usize,
     /// Sets the file named with `pan:relatedToId <pan/ImageSet/id>` that did
@@ -741,8 +740,8 @@ pub const SCENE_FIELDS: [&str; 13] = [
 ];
 
 /// What the caption model says about how good the image IS, as opposed to
-/// what is in it: three scores from 0 to 100 and the sentence behind each
-/// (goodlux, 2026-09-19; anatomy added 2026-09-20). Asked for in the same
+/// what is in it: three scores from 0 to 100 and the sentence behind each.
+/// Asked for in the same
 /// call as everything else, since the encoder has already turned the pixels
 /// into tokens. All three run the same direction: high is good.
 pub const JUDGEMENT_FIELDS: [&str; 6] = [
@@ -778,8 +777,8 @@ pub const PERCEPTION_FIELDS: [&str; 23] = [
     "imageAestheticCritique",
     "imageAnatomyScore",
     "imageAnatomyCritique",
-    // The prompt that produced the captions riding on this object
-    // (goodlux, 2026-09-19). Written by the caption stage, not by the model.
+    // The prompt that produced the captions riding on this object.
+    // Written by the caption stage, not by the model.
     "modelPromptPath",
 ];
 
@@ -798,12 +797,12 @@ pub const STRUCTURAL_FIELDS: [&str; 11] = [
     "width",
     "height",
     "createdDate",
-    // When the file was last written, by any route (pan.ttl 0.4.20, goodlux
-    // 2026-11-06). Equal to createdDate at ingest; `touch` moves it on every
+    // When the file was last written, by any route (pan.ttl 0.4.20).
+    // Equal to createdDate at ingest; `touch` moves it on every
     // rewrite of the file.
     "updatedDate",
     // When the media itself was made, from its own metadata (pan.ttl
-    // 0.4.19, goodlux 2026-09-22). Recorded at ingest; like every declared
+    // 0.4.19). Recorded at ingest; like every declared
     // image field it may be set or added afterwards.
     "mediaCreatedDate",
     "enrichmentCompleteDate",
@@ -820,13 +819,6 @@ pub struct SettableField {
     pub range: String,
 }
 
-/// The properties `pan set` accepts, read from the compiled ontology: every
-/// `owl:DatatypeProperty` whose domain is pan:Media or pan:Image. That
-/// includes the fields the caption stage writes and the fields pand writes
-/// at ingest: a person may overwrite any declared fact (goodlux, 2026-09-22;
-/// the previous store refused most of them and was the harder to use for
-/// it). What is checked is the value, against the declared type. A new
-/// field is declared in pan.ttl, never added here.
 /// Every `owl:DatatypeProperty` pan.ttl declares, as (local name, domain,
 /// range), read from the ontology text. The one list every roster that
 /// claims to be "what the ontology declares" is built from.
@@ -860,15 +852,21 @@ fn declared_datatype_properties() -> Vec<(String, String, String)> {
     out
 }
 
-/// The properties a caller may set on a media object (`POST /media/{id}/set`).
+/// The properties a caller may set on a media object (`pan set`,
+/// `POST /media/{id}/set`), read from the compiled ontology: every
+/// `owl:DatatypeProperty` whose domain is pan:Media or pan:Image. That
+/// includes the fields the caption stage writes and the fields pand writes
+/// at ingest: a person may overwrite any declared fact.
+/// What is checked is the value, against the declared type. A new
+/// field is declared in pan.ttl, never added here.
 pub fn settable_fields() -> Vec<SettableField> {
     declared_datatype_properties()
         .into_iter()
         // Every property declared on an image or on any media, plus the two
         // person-written fields declared on the shared parent pan:Node:
         // pan:description, the place to say something about a Thing in your
-        // own words (goodlux, 2026-11-10; pan.ttl 0.4.23), and pan:title,
-        // its one-line name (goodlux, 2026-11-16; pan.ttl 0.4.28). The other
+        // own words (pan.ttl 0.4.23), and pan:title,
+        // its one-line name (pan.ttl 0.4.28). The other
         // pan:Node properties (model, producedDate, width, …) are pand's,
         // and so are the pan:Video ones (duration, frameRate).
         .filter(|(local, domain, _)| {
@@ -945,8 +943,8 @@ fn literal_for(
             Err(_) => Err(format!("{} expects a number, got {value}", field.local)),
         },
         // The same check an arriving file meets: a date the graph can order,
-        // RFC3339 with its zone. "yesterday" was accepted here until
-        // 2026-11-12; nothing downstream could sort it.
+        // RFC3339 with its zone. Free text such as "yesterday" is refused:
+        // nothing downstream could sort it.
         "xsd:dateTime" => match value {
             serde_json::Value::String(s) if !s.trim().is_empty() => {
                 match chrono::DateTime::parse_from_rfc3339(s.trim()) {
@@ -1044,7 +1042,7 @@ pub struct Perception {
     pub scene_objects: Vec<String>,
     pub scene: Vec<(String, String)>,
     /// The prompt file that asked for this answer, relative to the prompts
-    /// directory (goodlux, 2026-09-19). pand fills it in; the model never
+    /// directory. pand fills it in; the model never
     /// sends it. Rides on the object so an image says which prompt described
     /// it, and on the Caption record beside it.
     pub prompt_path: String,
@@ -1102,7 +1100,7 @@ impl Perception {
                 }
                 // Stored as the model wrote it. Pan does not check a value
                 // against the range the prompt asked for: judging a model's
-                // answer is not the media store's job (goodlux, 2026-09-19).
+                // answer is not the media store's job.
                 other if SCENE_FIELDS.contains(&other) || JUDGEMENT_FIELDS.contains(&other) => {
                     let val = match v {
                         serde_json::Value::String(s) => s.trim().to_string(),
@@ -1116,8 +1114,7 @@ impl Perception {
                 // A key pan.ttl does not declare is not stored: the ontology
                 // comes first, and nothing undeclared is written. The declared
                 // keys in the same answer are kept. The dropped name goes back
-                // to the caller, which logs it with the image it came from
-                // (goodlux, 2026-09-21).
+                // to the caller, which logs it with the image it came from.
                 other => out.dropped_keys.push(other.to_string()),
             }
         }
@@ -1145,7 +1142,7 @@ mod ontology_copy_tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Pan's one parent is the base (goodlux, 2026-11-16). Both files parse,
+    /// Pan's one parent is the base. Both files parse,
     /// no statement in either names another application's ontology, and
     /// every base property pan.ttl bridges to is declared in the base.
     #[test]
@@ -1251,10 +1248,8 @@ mod perception_tests {
 
     #[test]
     fn imageset_vocabulary_is_declared_in_the_ontology() {
-        // pan.ttl 0.4.2 (goodlux, 2026-09-16): the set class under
-        // subtexture:Set and its description. pan:member and pan:inPhotoset
-        // are gone: membership is pan:relatedToId from the image to the set.
-        // pan.ttl 0.4.7 (goodlux, 2026-09-17): Photoset is renamed ImageSet,
+        // The set class under subtexture:Set and its description. Membership
+        // is pan:relatedToId from the image to the set. The class is ImageSet,
         // under a pan:MediaSet parent that has no instances yet.
         for decl in [
             "\npan:MediaSet a owl:Class",
@@ -1270,7 +1265,7 @@ mod perception_tests {
 
     #[test]
     fn instance_vocabulary_is_declared_in_the_ontology() {
-        // pan.ttl 0.4.1 (goodlux, 2026-09-16): the deployment node and its
+        // pan.ttl 0.4.1: the deployment node and its
         // six properties, declared ahead of the code that will write them.
         for decl in [
             "\npan:Instance a owl:Class ;\n    rdfs:subClassOf pan:Node",
@@ -1290,7 +1285,7 @@ mod perception_tests {
 
     #[test]
     fn settable_fields_are_every_declared_image_property() {
-        // goodlux, 2026-09-22: pan set accepts every property pan.ttl declares
+        // pan set accepts every property pan.ttl declares
         // on an image, the curation fields and the ones pand or the caption
         // stage write alike. Only the value is checked.
         let names: Vec<String> = settable_fields().into_iter().map(|f| f.local).collect();
@@ -1440,8 +1435,8 @@ pub struct Pan {
     /// The `pan:updatedDate` instants of touches begun and not yet committed,
     /// keyed by `touch_seq`. `updated_since` hands out no snapshot later than
     /// the oldest of these, so a write in flight during a poll is reported
-    /// by the next poll instead of falling between two (w3bl0rd, 2026-11-06:
-    /// duplicates are harmless, gaps are not).
+    /// by the next poll instead of falling between two (duplicates are
+    /// harmless, gaps are not).
     pending_touch: Mutex<std::collections::BTreeMap<u64, chrono::DateTime<chrono::FixedOffset>>>,
     touch_seq: std::sync::atomic::AtomicU64,
     /// One media file is rewritten by one writer at a time: read, compose
@@ -1565,8 +1560,7 @@ impl Pan {
     /// Forget every embedding in this store — the records, the reference
     /// bags, the vector sidecars, the search index — and rewrite the XMP of
     /// each image that had one. Pending means absent, so the embed stage
-    /// refills them on its next pass. Used when the vectors are to be remade
-    /// (Rob, 2026-09-07: the ones so far are test data; staying on the 2B).
+    /// refills them on its next pass. Used when the vectors are to be remade.
     pub fn wipe_embeddings(&self) -> Result<usize> {
         let ids: Vec<String> =
             match self.query("SELECT DISTINCT ?s WHERE { ?s pan:vectorData ?v }")? {
@@ -1644,16 +1638,15 @@ impl Pan {
         for q in &old {
             t.remove(q.as_ref());
         }
-        // Exactly one store node, always. A store opened by a binary that used
-        // the whole forty-character genesis hash left
-        // `<pan/Store/700c5bd4a9…>` behind, and one that used six characters of it left
-        // `<pan/Store/700c5b>`; the id is the store's name now
-        // (goodlux, 2026-11-20) and every store node that is not this one is
+        // Exactly one store node, always. The id is the store's name. An
+        // older binary may have left a node named by the genesis hash, whole
+        // (`<pan/Store/abc123def4…>`) or its first six characters
+        // (`<pan/Store/abc123>`); every store node that is not this one is
         // removed whole, not left as a second answer to "where is the media".
         // Found through the two predicates a store node carries (its type
-        // and its media root), each an index lookup. Until 2026-11-11 this
-        // walked every quad in the graph, which on a store of 221,000
-        // images was seven of the eight minutes pand took to start.
+        // and its media root), each an index lookup: walking every quad in
+        // the graph takes minutes on a store of a few hundred thousand
+        // images.
         let store_prefix = format!("{}Store/", self.addr.media_ns());
         let mut stale_subjects: Vec<NamedNode> = Vec::new();
         for (pred, obj) in [
@@ -1708,7 +1701,7 @@ impl Pan {
         t.insert(enrich::self_id_quad(&self.addr, &node)?.as_ref());
         t.insert(self.quad(&node, "mediaRoot", &media_root).as_ref());
         // The graph's own description is kept in the unnamed graph, never
-        // inside the graph it describes (goodlux, 2026-11-19): what the
+        // inside the graph it describes: what the
         // graph is and, for a store with an owner, whose it is and who may
         // read it. One left inside the graph by an older pand is removed,
         // and the owner and visibility are rewritten, so each has exactly
@@ -1794,7 +1787,7 @@ impl Pan {
 
     /// Store media bytes as a NEW object. Every put assigns a fresh id.
     ///
-    /// `delivered_block` is the producer's metadata (Horae's copia block) as
+    /// `delivered_block` is the producer's metadata block as
     /// RDF/XML: validated, written into the image XMP verbatim, its triples
     /// loaded unchanged. `facts` are caller predicate→value pairs (loud on
     /// unresolvable predicates).
@@ -1804,7 +1797,7 @@ impl Pan {
     /// the files written so far.
     pub fn put(&self, arrived: &[u8], content_type: Option<&str>) -> Result<PutResult> {
         // FIRST, before anything is stored, converted, hashed or written:
-        // confirm what the file is (goodlux, 2026-09-21). Pan takes media in,
+        // confirm what the file is. Pan takes media in,
         // changes it and sends it on to models, so it does not take a
         // sender's word for what it holds. The format is read from the
         // bytes, and an image is decoded in full. A file that calls itself
@@ -1867,8 +1860,8 @@ impl Pan {
             _ => "bin",
         };
 
-        // The managed store keeps ONE working format for images: PNG
-        // (goodlux, 2026-09-16). A non-PNG image is decoded once and written
+        // The managed store keeps ONE working format for images: PNG.
+        // A non-PNG image is decoded once and written
         // as PNG under img/source/; the bytes as delivered are kept under
         // img/original/ and never read again. Other media kinds are stored as
         // delivered. Metadata carry-over from the arrival is #23.
@@ -1897,7 +1890,7 @@ impl Pan {
         // The arrival, kept beside the source when it was converted.
         let original_rel =
             convert.then(|| PanLayout::original_rel_path(kind, &shard, &stem, arrived_ext));
-        // pan:sourceFile (pan.ttl 0.4.3, goodlux 2026-09-16): the file this
+        // pan:sourceFile (pan.ttl 0.4.3): the file this
         // source was made from — the original when converted, the source
         // itself when it arrived as PNG. Always present; one rule.
         let source_file = original_rel.clone().unwrap_or_else(|| rel_path.clone());
@@ -1912,7 +1905,7 @@ impl Pan {
             enrich::self_id_quad(&self.addr, &subject)?,
             self.quad(&subject, "mediaPath", &rel_path),
             // When it came to be: pan:createdDate, the same spelling the file
-            // carries (goodlux, 2026-09-17: the graph stores pan:, never git-lex:).
+            // carries (the graph stores pan:, never git-lex:).
             self.quad(&subject, "createdDate", &created_date),
             // Last written: the same instant, until something rewrites the file.
             self.quad(&subject, "updatedDate", &created_date),
@@ -1921,8 +1914,8 @@ impl Pan {
         ];
 
         // What the image is: the sha256 of every block of the PNG except
-        // its XMP, which Pan writes and rewrites (pan.ttl 0.4.17, goodlux
-        // 2026-09-21). Declared on pan:Image, and only a PNG reaches here,
+        // its XMP, which Pan writes and rewrites (pan.ttl 0.4.17).
+        // Declared on pan:Image, and only a PNG reaches here,
         // so the subject is always an Image. Not an identity — that is
         // pan:id — and not a gate: a file whose blocks will not read is
         // still stored, it simply carries no hash.
@@ -1937,8 +1930,7 @@ impl Pan {
             }
         }
 
-        // Whatever XMP the file arrived with is THE metadata (Rob, 2026-09-04:
-        // a producer writes its block into the image before handing it over;
+        // Whatever XMP the file arrived with is THE metadata (a producer writes its block into the image before handing it over;
         // Pan receives a media file and nothing else). Its facts about the
         // image (rdf:about="") attach to this object; named subjects stay as
         // they are; datatypes survive. Read with the real RDF/XML parser, and
@@ -1983,8 +1975,8 @@ impl Pan {
         }
 
         // Sets the file names that do not exist yet: `pan:relatedToId
-        // <pan/ImageSet/id>` on an arriving image makes the set (goodlux,
-        // 2026-09-22, issue #69), and `<pan/VideoSet/id>` on an arriving
+        // <pan/ImageSet/id>` on an arriving image makes the set
+        // (issue #69), and `<pan/VideoSet/id>` on an arriving
         // video likewise (pan.ttl 0.4.26). A file naming a set of the wrong
         // kind for what it is — an image naming a VideoSet — is refused
         // whole, the rule every other door applies. Made before the media
@@ -2001,8 +1993,8 @@ impl Pan {
 
         // The call that made the image, when the file carries one. A
         // diffusion user interface writes the whole request into a PNG text
-        // chunk; Pan keeps it as one string and does not take it apart
-        // (goodlux, 2026-09-19). Pan stores media and is not a reader of any
+        // chunk; Pan keeps it as one string and does not take it apart.
+        // Pan stores media and is not a reader of any
         // one generator's format: a field set built from that generator's
         // source would tie this ontology to it and would be wrong the next
         // time it changed.
@@ -2346,11 +2338,9 @@ impl Pan {
         Ok((bytes, facts))
     }
 
-    /// All facts on the object's subject: full-IRI predicate → values. Empty =
-    /// unknown id.
     /// The text the embedding is built from, beside the image itself: the
     /// two captions and the render request the file arrived with. Nothing
-    /// else (goodlux, 2026-10-04).
+    /// else.
     pub fn embedding_text(&self, id: &str) -> Result<String> {
         let facts = self.facts_for(id)?;
         let value = |local: &str| -> Vec<String> {
@@ -2372,7 +2362,7 @@ impl Pan {
                 }
             }
         };
-        // Captions and the render request only (goodlux, 2026-10-04). The
+        // Captions and the render request only. The
         // scene fields are expected to change and would date every vector
         // built from them; the scores and critiques are graph facts to
         // query on, not text the picture is about. A change to the render
@@ -2386,6 +2376,8 @@ impl Pan {
         Ok(out)
     }
 
+    /// All facts on the object's subject: full-IRI predicate → values. Empty =
+    /// unknown id.
     pub fn facts_for(&self, id: &str) -> Result<NodeFacts> {
         let Some(subject) = self.subject_for(id)? else {
             return Ok(vec![]);
@@ -2491,7 +2483,7 @@ impl Pan {
     /// still retires the image.
     ///
     /// Newest first: new files take priority, and older images missing data
-    /// are filled in whenever there is slack (Rob, 2026-09-05). Because
+    /// are filled in whenever there is slack. Because
     /// pending means absent, the same query IS the backfill:
     /// once nothing new is waiting, the next batch is simply the newest of
     /// the old. No second queue, no second process.
@@ -2507,9 +2499,9 @@ impl Pan {
         since: Option<&str>,
     ) -> Result<Vec<PendingItem>> {
         // Answered from the work list, not the graph (issue #71): the graph
-        // query sorted every unenriched image by date on every pass, 12.8 s
-        // on a store of 200,000. What a stage needs before it can run
-        // (goodlux, 2026-09-08) is the same: segmentation waits for the
+        // query sorted every unenriched image by date on every pass, seconds
+        // on a store of a few hundred thousand. What a stage needs before it
+        // can run is the same: segmentation waits for the
         // scene objects, the embedding for the long caption. One row per
         // image, never a join (issue #29).
         self.with_work(|w| w.pending(ref_local, model, limit, since))
@@ -2587,7 +2579,7 @@ impl Pan {
         Ok(PanLayout::kind_of_path(&path).to_string())
     }
 
-    /// Per-kind counts for `pand status` (Rob, 2026-09-07): how many images,
+    /// Per-kind counts for `pand status`: how many images,
     /// and how many of them have each derived record.
     pub fn counts(&self) -> Result<StoreCounts> {
         let count = |pattern: &str| -> Result<u64> {
@@ -2607,7 +2599,7 @@ impl Pan {
             images: count("")?,
             thumbnails: count("?s pan:thumbnail ?t .")?,
             // Records hang off their reference (pan:item), never off the
-            // image directly (goodlux, 2026-09-16).
+            // image directly.
             captions: count("?s pan:captionData ?d . ?d pan:item ?c .")?,
             embeddings: count("?s pan:vectorData ?d . ?d pan:item ?e .")?,
             poses: count("?s pan:poseData ?d . ?d pan:item ?p .")?,
@@ -2661,7 +2653,7 @@ impl<'a> RecordFile<'a> {
 impl Pan {
     /// Where one of a stage's files for `id` lands, relative to the store's
     /// media root: `<kind>/enrichment/<stage>/YYYY/MM/DD/<source file
-    /// name>.<stage>.<model>.<ext>` (goodlux, 2026-09-18). The source file
+    /// name>.<stage>.<model>.<ext>`. The source file
     /// name is read from the object's pan:mediaPath, never rebuilt. `ext` is
     /// `nq` for the record, `json` for the server's answer, `png` for a map or
     /// an overlay, `npy` for a vector. Deterministic, so a caller can name the
@@ -2697,7 +2689,7 @@ impl Pan {
     /// folder and the stage part of the file name (caption / segment / pose /
     /// depth); `ref_local` = reference predicate.
     /// The image links to the reference only; the reference links each record
-    /// with pan:item (goodlux, 2026-09-16).
+    /// with pan:item.
     pub fn write_enrichment(
         &self,
         id: &str,
@@ -2721,7 +2713,7 @@ impl Pan {
         }
         // pan:count only on the segmentation reference (pan:RegionData), the
         // one file that holds many records; caption, vector and pose
-        // references carry none (goodlux, 2026-09-16).
+        // references carry none.
         let count = (ref_local == "regionData").then_some(records.len());
         // The reference comes first: its IRI is the subject the data file
         // opens with and the node the records hang off.
@@ -2747,11 +2739,11 @@ impl Pan {
     /// Record an embedding: vector into the index + `.npy` sidecar, the
     /// Embedding record in its own data file beside the `.npy`, a vectorData
     /// reference on the image, XMP refreshed.
-    /// `details` is everything the server said besides the vector (its own
-    /// model id, precision, provider, …). Two things happen with it, per Rob
-    /// 2026-09-05: `precision` and `provider` become data on the Embedding
-    /// record (declared, pan.ttl 0.3.2), and the WHOLE of it is written
-    /// verbatim to `<vector>.json` beside the `.npy` — "save all the data".
+    /// `details` is everything the server returned besides the vector (its
+    /// own model id, precision, provider, …). Two things happen with it:
+    /// `precision` and `provider` become data on the Embedding record
+    /// (declared, pan.ttl 0.3.2), and the WHOLE of it is written verbatim to
+    /// `<vector>.json` beside the `.npy`, so nothing the server sent is lost.
     /// `model` stays the functional label = the index name; the server's own
     /// model id has no declared property yet and stays in the `.json` only.
     ///
@@ -2774,12 +2766,11 @@ impl Pan {
         };
         self.add_vector(id, index_name, vec)?;
         // Not saved here: the daemon's flush loop, stop and drop save the
-        // index, since a save rewrites its whole file (983 MB on lUX,
-        // 2026-11-11). The `.npy` and the record below are on disk at once.
+        // index, since a save rewrites its whole file, which can be
+        // hundreds of megabytes. The `.npy` and the record below are on disk at once.
         let npy_rel = self.enrichment_file(id, PanLayout::STAGE_EMBED, index_name, "npy")?;
-        // Everything the server said besides the vector, whole, beside the
-        // .npy, and named on the reference as pan:modelReplyPath (goodlux,
-        // 2026-09-19).
+        // Everything the server returned besides the vector, whole, beside
+        // the .npy, and named on the reference as pan:modelReplyPath.
         let mut answer_rel: Option<String> = None;
         if !details.is_empty() {
             let rel = self.enrichment_file(id, PanLayout::STAGE_EMBED, index_name, "json")?;
@@ -2868,15 +2859,13 @@ impl Pan {
         t.commit().context("commit perception")?;
         // The work list gates segmentation on the scene objects and the
         // embedding on the long caption; it has to hear that they exist now,
-        // or both passes sit idle until the list is next rebuilt (found
-        // 2026-10-04: an hour of captions landing with no segment or embed
-        // following).
+        // or both passes sit idle until the list is next rebuilt.
         self.refresh_needs(id);
         self.restamp(id)
     }
 
     /// Set facts a person owns on a media object — rating, isPicked,
-    /// isRejected (pan.ttl 0.3.8; goodlux 2026-09-16: a rating lives on the
+    /// isRejected (pan.ttl 0.3.8: a rating lives on the
     /// image, in its XMP, not in a second database). Every key must be a
     /// settable field (see `settable_fields`) and every value must fit the
     /// declared range; one bad key refuses the whole request before anything
@@ -2900,7 +2889,7 @@ impl Pan {
         let mut literals: Vec<(String, Literal)> = Vec::with_capacity(fields.len());
         // relatedToId is a link, not a value, and an image holds several (one
         // per set it is in, one per image it was made from). Setting it ADDS
-        // a link; the ones already there stay (goodlux, 2026-11-12: putting
+        // a link; the ones already there stay (putting
         // media in a set and linking a render to its source must be one
         // key=value, never an XMP upload). A link already present is no
         // change, so it is not in `written` and a failed rewrite cannot
@@ -2959,7 +2948,7 @@ impl Pan {
         t.commit().context("commit set")?;
         // The file is rewritten from the graph. If that fails — a mediaPath
         // set to a file that is not there, a file that will not open — the
-        // graph goes back to what it said, so the two never disagree.
+        // graph goes back to what it held, so the two never disagree.
         if let Err(e) = self.restamp(id) {
             let mut t = self
                 .store
@@ -3152,8 +3141,8 @@ impl Pan {
         files.extend(pan_val("mediaPath"));
         // The file as it arrived, when Pan converted it to PNG: kept under
         // img/original/ and named by pan:sourceFile. It belongs to the
-        // object as much as the PNG does (goodlux, 2026-11-17: until now a
-        // delete left it on disk with nothing pointing at it).
+        // object as much as the PNG does, so a delete removes it too
+        // rather than leaving it on disk with nothing pointing at it.
         files.extend(pan_val("sourceFile"));
         let mut nodes: Vec<NamedNode> = vec![subject.clone()];
         let own_links = [
@@ -3288,17 +3277,16 @@ impl Pan {
     /// the reference node, the records it holds, every file they name (the
     /// record file, the server's reply, the vector, the depth map, the
     /// overlays, the masks), the vector index entry when the stage is embed,
-    /// and the completion date, since the image is no longer complete. The
-    /// image's XMP is rewritten without the reference. Written for redoing
-    /// embeddings after the text they are built from changes (goodlux,
-    /// 2026-10-04). `ref_local` is the reference property: vectorData,
+    /// and the completion date, since the image is not complete without it. The
+    /// image's XMP is rewritten without the reference. Used for redoing
+    /// embeddings after the text they are built from changes. `ref_local` is the reference property: vectorData,
     /// captionData, regionData, poseData or depthData.
     pub fn forget_enrichment(&self, id: &str, ref_local: &str) -> Result<ForgetReport> {
         self.forget_enrichment_of(id, ref_local, None)
     }
 
     /// [`Self::forget_enrichment`] for one model's result only. Two stages
-    /// write `vectorData` (the joint embedding and DINO, 2026-11-25), so
+    /// write `vectorData` (the joint embedding and DINO), so
     /// redoing one must not throw away the other's vector: with `model`
     /// given, only references from that model go, and only that model's
     /// index (indexes are named by model) loses the image.
@@ -3450,7 +3438,7 @@ impl Pan {
         Ok(report)
     }
 
-    // ── vectors + search (the crown jewel, lifted from Pool) ──────────────────
+    // ── vectors + search ──────────────────────────────────────────────────────
 
     /// Attach a vector: `.npy` sidecar + the named HNSW index. Idempotent per
     /// (id, index): `Ok(false)` when already present.
@@ -3758,8 +3746,8 @@ impl Pan {
     ///
     /// The caller's pattern goes FIRST in the group and the type check after
     /// it: the query engine joins in written order, and a selective pattern
-    /// written after `?s a pan:Image` cost a scan of every image (1.98 s
-    /// against 0.01 s on 203k images, measured 2026-11-04).
+    /// written after `?s a pan:Image` costs a scan of every image (seconds
+    /// against milliseconds on a few hundred thousand images).
     ///
     /// `exclude` keeps one id out of the hits: the image a
     /// nearest-to-this-image search started from, which would otherwise be
@@ -4050,7 +4038,7 @@ impl Pan {
         let mut excluded: HashSet<String> = req.exclude_ids.iter().map(|i| bare_id(i)).collect();
         if req.exclude_rejected {
             // The plain pattern, not FILTER(STR(?v) = "true"): the filter
-            // made oxigraph walk every value, 9 s on s3lk13 against 10 ms.
+            // makes oxigraph walk every value, seconds against milliseconds.
             let q = "SELECT ?s WHERE { ?s pan:isRejected true }";
             if let QueryResults::Solutions(sols) = self.query(q)? {
                 for sol in sols {
@@ -4386,10 +4374,10 @@ impl Pan {
 
     /// `query`, for a caller who may stop waiting: when `stop` is cancelled
     /// the evaluation ends at its next step with an error instead of running
-    /// on. pand cancels it when the HTTP caller goes away (goodlux,
-    /// 2026-11-15: a query nobody is waiting for is dropped). Before this a
-    /// query abandoned at a client timeout was evaluated to the end, however
-    /// long that took; one ran for two days and held a restart open.
+    /// on. pand cancels it when the HTTP caller goes away: a query
+    /// nobody is waiting for is dropped. Otherwise a query abandoned at a
+    /// client timeout would be evaluated to the end, however long that took,
+    /// and could hold a restart open.
     pub fn query_until(
         &self,
         sparql: &str,
@@ -4402,11 +4390,11 @@ impl Pan {
 
     /// A question from outside pand: the HTTP query routes and, through
     /// them, the `pan query` command. It is the one place a query is changed
-    /// before it runs (goodlux, 2026-11-19). The shared crate calamus
+    /// before it runs. The shared crate calamus
     /// rewrites it from the ontology, so `?s subtexture:title ?t` finds what
     /// Pan stores as pan:title and `?m a pan:Media` finds every Image and
     /// Video; oxigraph does not reason, and without this such a question
-    /// was answered with nothing and no error.
+    /// would be answered with nothing and no error.
     ///
     /// pand's own working queries do NOT come through here. They use `query`,
     /// are written in stored spellings, and must not change or slow down
@@ -4448,7 +4436,7 @@ impl Pan {
         // A question from outside sees the store's graph and the unnamed
         // graph, where the graph's own description is. pand's working
         // queries (`query`) see the store's graph alone. Measured on a copy
-        // of a store of 84 million statements, the second graph in view
+        // of a store of tens of millions of statements, the second graph in view
         // costs nothing on a simple count and roughly a tenth to a fifth
         // on the heaviest questions tried.
         prepared
@@ -4462,7 +4450,7 @@ impl Pan {
     }
 
     /// Evaluate a query whose plain patterns read Pan's named graph. Every
-    /// fact pand writes is in that one graph (goodlux, 2026-09-18), so a
+    /// fact pand writes is in that one graph, so a
     /// query with no GRAPH clause must see it; `GRAPH <pan/NamedGraph/pan>`
     /// works as well, for a caller that names it.
     fn run_query(&self, full: &str) -> Result<QueryResults<'_>> {
@@ -4596,9 +4584,9 @@ impl Pan {
     /// whatever Descriptions are already there — Pan edits no producer's
     /// block, it adds the new one — and the statements land in the graph.
     /// Graph first, then the file; a file that cannot be rewritten puts the
-    /// graph back, so the two never disagree. Written for the Horae images
-    /// delivered before Horae sent its dates (goodlux, 2026-11-02: the dates
-    /// go into the images and into the graph).
+    /// graph back, so the two never disagree. Used to give stored images
+    /// facts their producer did not send at delivery: they go into the image
+    /// and into the graph.
     pub fn add_xmp(&self, id: &str, fragment: &str) -> Result<AddedXmp> {
         let r = self.add_xmp_inner(id, fragment);
         self.refresh_needs(id);
@@ -4834,7 +4822,7 @@ impl Pan {
 
     /// Bring the dates this store already holds to the type pan.ttl
     /// declares: every `TYPED_DATES` value stored as text becomes the same
-    /// text typed `xsd:dateTime` (goodlux, 2026-11-15). The graph only; the
+    /// text typed `xsd:dateTime`. The graph only; the
     /// files are not touched, since XMP carries a date as text either way
     /// and the reader types it on the way in. A value that is not an
     /// RFC3339 date with a zone is left alone and reported. Running it again
@@ -4915,9 +4903,9 @@ impl Pan {
 
     /// Move every fact in this store from one namespace to another: a
     /// predicate or IRI object under `from` becomes the same name under `to`,
-    /// in the graph and in each image's XMP. Written for the copia facts
-    /// that arrived under an older spelling of the copia namespace (goodlux,
-    /// 2026-10-03: set them to the current one). One image at a time, graph
+    /// in the graph and in each image's XMP. Used when a producer's facts
+    /// arrived under an older spelling of its namespace and are to be set to
+    /// the current one. One image at a time, graph
     /// then file; a file that cannot be rewritten has its facts put back and
     /// the call stops there, so no image ever disagrees with its own file.
     pub fn rename_namespace(&self, from: &str, to: &str) -> Result<RenameReport> {
@@ -5106,10 +5094,7 @@ impl Pan {
         // Every flat property, built from the rosters rather than from a
         // list written out here. The rosters are the ontology's own view of
         // what Pan writes on a media object, so a property added to one
-        // reaches the file with no second edit (pan issue #50, 2026-09-21:
-        // the three image scores, their critiques, the prompt path and the
-        // render information never reached the XMP because this built only
-        // from SCENE_FIELDS).
+        // reaches the file with no second edit (pan issue #50).
         let mut fields: Vec<(String, xmp::FieldValue)> = Vec::new();
         fn put(fields: &mut Vec<(String, xmp::FieldValue)>, local: &str, value: String) {
             fields.push((local.to_string(), xmp::FieldValue::Scalar(value)))
@@ -5160,8 +5145,8 @@ impl Pan {
             }
         }
         // The references Pan itself put on the image — imageset membership,
-        // `<pan/ImageSet/id>` (goodlux, 2026-09-16). A producer's
-        // relatedToId (Horae's `<copia/Moment/id>`) stays in the producer's
+        // `<pan/ImageSet/id>`. A producer's
+        // relatedToId (to a Thing of its own) stays in the producer's
         // own block, so only pan Things are written here. One flat element
         // per value, never a Bag: a reader turns a bracket literal on this
         // predicate into the edge, and a Bag member would not be on the
@@ -5279,10 +5264,9 @@ mod named_graph_tests {
         out.into_inner()
     }
 
-    /// Every fact pand writes sits in <pan/NamedGraph/pan> (goodlux,
-    /// 2026-09-21), and a query with no GRAPH clause still finds it. The
-    /// unnamed graph holds the description of that graph and nothing else
-    /// (goodlux, 2026-11-19).
+    /// Every fact pand writes sits in <pan/NamedGraph/pan>,
+    /// and a query with no GRAPH clause still finds it. The
+    /// unnamed graph holds the description of that graph and nothing else.
     #[test]
     fn every_fact_is_in_the_named_graph_and_plain_queries_still_see_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -5384,7 +5368,7 @@ mod add_xmp_tests {
         let rrd = format!("{PAN_NS}renderRequestDate");
         let mcd = format!("{PAN_NS}mediaCreatedDate");
 
-        // Door 1: XMP added to a stored image. The packet says the date as
+        // Route 1: XMP added to a stored image. The packet says the date as
         // text, which is all XMP can say; the graph holds a dateTime.
         let a = pan.put(&tiny_png(), Some("image/png")).unwrap();
         let fragment = format!(
@@ -5395,7 +5379,7 @@ mod add_xmp_tests {
         assert!(graph_has(&pan, &a.iri, &mcd, &typed("2026-11-13T10:41:00-08:00")));
         assert!(!graph_has(&pan, &a.iri, &rrd, "\"2026-11-13T10:40:24-08:00\""), "no text copy beside it");
 
-        // Door 2: the file arrives carrying the date; read back from the
+        // Route 2: the file arrives carrying the date; read back from the
         // file Pan wrote, it is typed too.
         let bytes = fs::read(pan.layout.abs(&a.media_path)).unwrap();
         let dir2 = tempfile::tempdir().unwrap();
@@ -5582,7 +5566,7 @@ mod updated_date_tests {
     #[test]
     fn a_description_set_by_hand_lands_in_the_graph_and_the_file() {
         // pan:description is declared on pan:Node, not pan:Media, and is the
-        // one such field a person writes (goodlux, 2026-11-10).
+        // one such field a person writes.
         let dir = tempfile::tempdir().unwrap();
         let pan = Pan::open(dir.path()).unwrap();
         let a = pan.put(&tiny_png(4), Some("image/png")).unwrap();
@@ -5594,8 +5578,8 @@ mod updated_date_tests {
 
     #[test]
     fn a_title_set_by_hand_lands_in_the_graph_and_the_file() {
-        // pan:title, the second person-written field on pan:Node (goodlux,
-        // 2026-11-16; pan.ttl 0.4.28). Never required: a new image has none.
+        // pan:title, the second person-written field on pan:Node
+        // (pan.ttl 0.4.28). Never required: a new image has none.
         let dir = tempfile::tempdir().unwrap();
         let pan = Pan::open(dir.path()).unwrap();
         let a = pan.put(&tiny_png(5), Some("image/png")).unwrap();

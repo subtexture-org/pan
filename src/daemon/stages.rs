@@ -9,7 +9,7 @@
 //! stage's query.
 //!
 //! Stages are addressed only by the url in the config. The six Pan uses
-//! today are the server's, 2026-09-18 and 2026-11-06: POST /percept/vlm (OpenAI
+//! are the model server's: POST /percept/vlm (OpenAI
 //! chat completions), and POST /percept/embed, /percept/pose, /percept/depth,
 //! /percept/segment and /percept/face (an image upload, JSON back).
 //!
@@ -37,7 +37,7 @@ use crate::enrich::EnrichmentRecord;
 use crate::{gen_pan_id, PendingItem};
 
 pub const STAGE_EMBED: &str = "embed";
-/// The pixels-only image vector (DINOv3, goodlux 2026-11-25). It writes
+/// The pixels-only image vector (DINOv3). It writes
 /// `vectorData` like embed, into an index named by its model, so the two
 /// never share a space and each keeps its own pending list.
 pub const STAGE_DINO: &str = "dino";
@@ -46,21 +46,20 @@ pub const STAGE_POSE: &str = "pose";
 pub const STAGE_SEGMENT: &str = "segment";
 pub const STAGE_DEPTH: &str = crate::depth::STAGE;
 pub const STAGE_FACE: &str = crate::face::STAGE;
-/// Signals pand works out itself from what it stores (goodlux 2026-11-27;
-/// `signals.rs`). No url: nothing is called.
+/// Signals pand works out itself from what it stores (`signals.rs`).
+/// No url: nothing is called.
 pub const STAGE_COLOR: &str = "color-light";
 pub const STAGE_GEO: &str = "pose-geo";
 pub const STAGE_FACE_PRIMARY: &str = "face-primary";
 /// The main face's expression, from the face route asked with
-/// `affect=true` (m3rc, iris 0d7e6b3, 2026-11-27).
+/// `affect=true` (Iris 0d7e6b3 or later).
 pub const STAGE_AFFECT: &str = "face-affect";
 
 /// Which graph link a stage's completion is read from: the data REFERENCE
 /// (`pan:regionData`, …), not a record (records hang off the reference via `pan:item`). A run that
 /// found nothing writes a reference with count 0 and no records, and it must
-/// still count as done — keyed on records, an empty pose or segment run was
-/// handed back every pass forever (seen 2026-09-07: hundreds of sam3 lines
-/// per five minutes for one image).
+/// still count as done — keyed on records, an empty pose or segment run
+/// would be handed back every pass forever.
 pub fn link_for(stage: &str) -> Option<&'static str> {
     match stage {
         STAGE_EMBED | STAGE_DINO | STAGE_COLOR | STAGE_GEO | STAGE_FACE_PRIMARY | STAGE_AFFECT => {
@@ -152,7 +151,7 @@ pub const STAGES: [&str; 11] = [
 /// Run the ladder forever: ONE independent loop per enabled stage, plus one
 /// for the ready mark. A stage that is slow (captions with thinking on), held
 /// (its server down), or breathing (busy) delays nobody else — every other
-/// stage keeps walking its own pending list (Rob, 2026-09-07). They share the
+/// stage keeps walking its own pending list. They share the
 /// one writer: model calls are async and hold no lock; only the short write
 /// after each answer touches the graph, and oxigraph serializes those.
 pub async fn run(d: Arc<Daemon>) {
@@ -200,8 +199,7 @@ pub async fn run(d: Arc<Daemon>) {
     }
     {
         // The trash: whatever has sat in a store's trash longer than
-        // trash_keep_days is removed for good, at start and once a day
-        // (goodlux, 2026-11-17).
+        // trash_keep_days is removed for good, at start and once a day.
         let d = d.clone();
         loops.spawn(async move {
             loop {
@@ -223,8 +221,8 @@ pub async fn run(d: Arc<Daemon>) {
     }
     {
         // The counts a health check reports, recomputed off the request
-        // path once a minute (issue #71: seven count queries over 200,000
-        // images take 7 s). A store that took no write keeps its numbers.
+        // path once a minute (issue #71: the count queries take seconds
+        // on a large store). A store that took no write keeps its numbers.
         let d = d.clone();
         loops.spawn(async move {
             let mut seen: HashMap<String, u64> = HashMap::new();
@@ -250,8 +248,8 @@ pub async fn run(d: Arc<Daemon>) {
         let d = d.clone();
         loops.spawn(async move {
             // Only when a store took a write since the last pass (issue
-            // #71): the pass over a store of 200,000 cost 1.2 s every five
-            // seconds while nothing changed. Its own marks count as writes,
+            // #71): the pass over a large store costs about a second, every
+            // five seconds, while nothing changed. Its own marks count as writes,
             // so a pass that marked some runs again until nothing is left.
             let mut seen: Option<u64> = None;
             loop {
@@ -278,10 +276,9 @@ pub async fn run(d: Arc<Daemon>) {
 /// One pass of the ready mark over every store: an object whose every
 /// enabled stage has a record is complete; say when. With no stage enabled
 /// nothing is marked (the rule lives in `WorkIndex::complete_candidates`):
-/// the old reading of an empty requirement as "complete" wrote the date on
-/// 204,922 images at arrival during the Pool migration (goodlux,
-/// 2026-10-03: the value should never have been set). Returns how many
-/// were marked.
+/// reading an empty requirement as "complete" would write the date on
+/// every image at arrival, a value that should never be set. Returns how
+/// many were marked.
 pub async fn mark_enrichment_complete_pass(d: Arc<Daemon>) -> usize {
     let mut done = 0usize;
     let required: Vec<(String, String)> = d
@@ -344,10 +341,10 @@ pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
 pub const REFILL_FOR: Duration = Duration::from_secs(600);
 
 /// How often a changed vector index is saved to disk. A save rewrites the
-/// index's whole file (437 MB for 200,000 faces, 983 MB for 118,000 image
-/// embeddings on lUX), so saving after every write, as pand did until
-/// 2026-11-11, wrote the disk at about 500 MB/s and held the face stage to
-/// one image a second against a model answering in 300 ms. Thirty seconds
+/// index's whole file (hundreds of megabytes for a few hundred thousand
+/// vectors), so saving after every write would keep the disk writing
+/// flat out and hold a stage to about one image a second against a model
+/// answering in a fraction of that. Thirty seconds
 /// bounds what a kill between saves can lose from the index to thirty
 /// seconds of vectors, every one still on disk as its `.npy` and in the
 /// graph, which `POST /stores/{id}/indexes/{name}/rebuild` puts back.
@@ -360,8 +357,7 @@ const SERVER_DOWN_HOLD: Duration = Duration::from_secs(5);
 
 /// How long a whole stage waits after the provider answers `402`: the account
 /// is out of credit, and credit does not come back in seconds. One try per
-/// hold, so the log says so every ten minutes instead of every two seconds
-/// (2026-09-08: 667 calls against an empty provider account in 80 minutes).
+/// hold, so the log says so every ten minutes instead of every two seconds.
 const QUOTA_HOLD: Duration = Duration::from_secs(600);
 
 /// How an answer from a different model than config names begins. The
@@ -635,7 +631,7 @@ async fn run_one(
     // Pose, segment, depth and face get a same-size JPEG copy of the pixels, not
     // the stored PNG: a fifth of the bytes on an upload link that is the cap
     // on every perception pass, and the same pixel space for the geometry
-    // that comes back (goodlux, 2026-11-04; `wire.rs`). Embed keeps the
+    // that comes back (`wire.rs`). Embed keeps the
     // stored bytes so every vector is one recipe; caption makes its own copy.
     let (bytes, media_type): (Vec<u8>, &str) =
         if matches!(stage, STAGE_POSE | STAGE_SEGMENT | STAGE_DEPTH | STAGE_FACE | STAGE_AFFECT) {
@@ -650,10 +646,9 @@ async fn run_one(
             // The embedding is multimodal: the image AND what the caption
             // stage said about it, embedded together as one vector. The text
             // is the two captions and the render request the file arrived
-            // with, nothing else (goodlux, 2026-10-04); `embedding_text` says
-            // why the scene fields and scores stay out. Before 2026-09-20 it
-            // was the whole XMP packet as raw markup, most of which says
-            // nothing about the picture.
+            // with, nothing else; `embedding_text` says why the scene
+            // fields and scores stay out. The whole XMP packet as raw markup
+            // is not sent: most of it says nothing about the picture.
             let text = {
                 let s = store.clone();
                 let id = item.id.clone();
@@ -708,7 +703,7 @@ async fn run_one(
         STAGE_CAPTION => {
             // `/percept/vlm` : image + prompt → text. The
             // prompt is config and required — Pan supplies it, the server never
-            // does (Rob, 2026-09-05); the model recorded is the one the SERVER
+            // does; the model recorded is the one the SERVER
             // names in its answer, falling back to config only if it is silent.
             let Some(prompt) = ep.prompt.as_deref().filter(|p| !p.trim().is_empty()) else {
                 return Err(CallError::Terminal(format!(
@@ -718,9 +713,9 @@ async fn run_one(
                 .into());
             };
             // The caption provider gets PIXELS ONLY: a same-size, high-quality
-            // JPEG re-encoded from the stored image, so neither Horae's copia
-            // block nor Pan's own XMP reaches a third-party model (Rob,
-            // 2026-09-05; see `wire.rs`). This is Pan's job, not the server's.
+            // JPEG re-encoded from the stored image, so neither a generator's
+            // embedded metadata nor Pan's own XMP reaches a third-party model
+            // (see `wire.rs`). This is Pan's job, not the server's.
             let wire = {
                 let b = bytes.clone();
                 tokio::task::spawn_blocking(move || crate::wire::caption_copy(&b)).await??
@@ -744,11 +739,10 @@ async fn run_one(
                 return Err(CallError::Transient("no caption text returned".into()).into());
             }
             // An answer pand cannot read leaves the image pending, to be asked
-            // again on the next pass (goodlux, 2026-09-19). It used to be
-            // marked failed for good, on the reasoning that a bad answer meant
-            // the prompt and the ontology disagreed — a setup fault that would
-            // repeat. Nobody asked for that, and it is wrong: a model has a bad
-            // moment on one image and the next run is fine.
+            // again on the next pass. It is not marked failed for good: a
+            // bad answer rarely means the prompt and the ontology disagree
+            // (a setup fault that would repeat); a model has a bad moment on
+            // one image and the next run is fine.
             let mut perception = crate::Perception::parse(&r.text).map_err(|e| {
                 CallError::Transient(caption_failure_message(
                     &e,
@@ -768,13 +762,13 @@ async fn run_one(
                 );
             }
             // Which prompt asked for this answer, recorded on the object and
-            // on the Caption record (goodlux, 2026-09-19).
+            // on the Caption record.
             perception.prompt_path = ep.prompt_path.clone().unwrap_or_default();
             let s = store.clone();
             let id = item.id.clone();
             // The name is what gets recorded. The server answers with its own
             // string (`qwen/qwen3.8-27b`); that is the request's business, not
-            // a second name for the model (goodlux, 2026-09-18). A mismatch is
+            // a second name for the model. A mismatch is
             // worth knowing about, so it is logged, not written down.
             let model = ep.label();
             let text = r.text.clone();
@@ -844,9 +838,9 @@ async fn run_one(
         }
         STAGE_SEGMENT => {
             // What this stage grounds: the nouns the caption model listed,
-            // plus the nouns the config says to ask for every time (goodlux,
-            // 2026-09-19). A caption that never says "person" used to leave a
-            // photograph of people with no person region; now person and face
+            // plus the nouns the config says to ask for every time. A
+            // caption that never says "person" would otherwise leave a
+            // photograph of people with no person region; person and face
             // are found because Pan asked for them.
             let mut prompts = store.pan.scene_objects_of(&item.id)?;
             for noun in &ep.always {
@@ -877,7 +871,7 @@ async fn run_one(
                 .model_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // What Pan is about to ask for, kept so the answer can be read
-            // against it (goodlux, 2026-09-19).
+            // against it.
             let request = crate::enrich::SegmentRequest {
                 nouns: prompts.join(","),
                 min_confidence: ep.min_confidence,
@@ -909,8 +903,8 @@ async fn run_one(
                     })
                     .collect();
                 // Everything the server said, verbatim, beside the record,
-                // and named on the reference as pan:modelReplyPath (goodlux,
-                // 2026-09-19) so the graph knows the file exists.
+                // and named on the reference as pan:modelReplyPath so the
+                // graph knows the file exists.
                 let answer_rel = s.pan.enrichment_file(&id, STAGE_SEGMENT, &model, "json")?;
                 let side = s.pan.layout.abs(&answer_rel);
                 if let Some(parent) = side.parent() {
@@ -1056,7 +1050,7 @@ fn write_perception(
     p: &crate::Perception,
 ) -> Result<()> {
     // The prompt that asked for this answer rides on the record as well as on
-    // the object (goodlux, 2026-09-19): a second captioning model, or the same
+    // the object: a second captioning model, or the same
     // one with a different prompt, is a second record naming its own prompt.
     let mut rec = EnrichmentRecord::new(gen_pan_id(), "Caption", model).field("text", raw);
     if !p.prompt_path.trim().is_empty() {

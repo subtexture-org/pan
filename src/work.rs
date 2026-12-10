@@ -1,10 +1,10 @@
 //! The work list pand reads instead of asking the graph on every pass
-//! (issue #71, goodlux 2026-09-27).
+//! (issue #71).
 //!
-//! With 200,000 images in a store, "which images still need this stage"
-//! asked as a SPARQL query costs 12.8 s per stage per pass, and "which
-//! images are ready to mark" costs 1.2 s every five seconds while nothing
-//! changes. The graph stays the record; this is a copy of the few facts the
+//! With a few hundred thousand images in a store, "which images still need
+//! this stage" asked as a SPARQL query costs many seconds per stage per
+//! pass, and "which images are ready to mark" costs about a second every
+//! five seconds while nothing changes. The graph stays the record; this is a copy of the few facts the
 //! ladder reads, built once from the graph when first needed and kept
 //! current by every write that goes through the store: an ingest adds a
 //! row, a stage's record marks its image done, a ready mark marks it
@@ -42,7 +42,7 @@ pub enum Gate {
 
 impl Gate {
     /// The gate by reference property: segmentation waits for scene
-    /// objects, the embedding for the long caption (goodlux, 2026-09-08).
+    /// objects, the embedding for the long caption.
     /// Two stages can write the same reference: the DINO stage writes
     /// `vectorData` too, from pixels alone, so it names its own gate
     /// (`stages::gate_for`) instead of taking this one.
@@ -76,7 +76,7 @@ pub struct WorkIndex {
     /// Images carrying `pan:enrichmentCompleteDate`.
     complete: HashSet<String>,
     /// What the gated stages wait for: segmentation needs scene objects,
-    /// the embedding needs the long caption (goodlux, 2026-09-08).
+    /// the embedding needs the long caption.
     has_scene_objects: HashSet<String>,
     has_long_caption: HashSet<String>,
 }
@@ -106,8 +106,9 @@ impl WorkIndex {
         self.images.insert(at, row);
     }
 
-    /// Add many rows at once: collected, sorted once, merged. Inserting
-    /// 200,000 rows one at a time took 28 s; this takes well under one.
+    /// Add many rows at once: collected, sorted once, merged. Inserting a
+    /// few hundred thousand rows one at a time takes tens of seconds; this
+    /// takes well under one.
     pub fn add_images(&mut self, rows: Vec<ImageRow>) {
         let mut fresh: Vec<ImageRow> = rows
             .into_iter()
@@ -321,7 +322,7 @@ impl WorkIndex {
     /// no ready mark yet.
     pub fn complete_candidates(&self, required: &[(String, String)], limit: usize) -> Vec<String> {
         // Nothing required means nothing has been done, not that everything
-        // has: with no stage enabled no image is complete (goodlux, 2026-10-03).
+        // has: with no stage enabled no image is complete.
         if required.is_empty() {
             return Vec::new();
         }

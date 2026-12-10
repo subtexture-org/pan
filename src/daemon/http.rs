@@ -4,10 +4,10 @@
 //! except through the store, and `GET /media/{id}` serves bytes at the path
 //! the graph declares.
 //!
-//! THE URL SHAPE (goodlux, 2026-11-20): `/pan/{org}/{store}/…`. `pan` is the
+//! THE URL SHAPE: `/pan/{org}/{store}/…`. `pan` is the
 //! program, the org is the squad (`default` on a machine with none), the
 //! store is a soul's user name or a shared store's own name:
-//! `/pan/7r1pl3f0rc3/s3lk13/sparql`. Calls that name no store are under
+//! `/pan/mysquad/alice/sparql`. Calls that name no store are under
 //! `/pan/` too: `/pan/health`, `/pan/media/{id}`. Never a hash or a cut of
 //! one. Where a body or a query string names a store it is `org/store`; no
 //! name = the configured default; an unknown name = 404, never a fallback.
@@ -309,9 +309,9 @@ pub struct ImageSetDeleted {
 #[derive(Deserialize, ToSchema)]
 pub struct ImageSetCreateBody {
     /// The set's id, the readable name it is known by everywhere:
-    /// `20261104-uncharted-style-prudhon-chalk` makes
-    /// `<pan/VideoSet/20261104-uncharted-style-prudhon-chalk>` (goodlux,
-    /// 2026-11-13: the identifier itself is the clear name, for both kinds).
+    /// `20261104-harbor-at-dawn` makes
+    /// `<pan/VideoSet/20261104-harbor-at-dawn>` (the identifier itself is
+    /// the clear name, for both kinds).
     /// `[A-Za-z0-9_-]`, 1 to 200 characters, not already a media id or a set
     /// of either kind; refused with 400 or 409 otherwise. Left out, pand
     /// makes a random eight-character id.
@@ -349,7 +349,7 @@ pub struct ImageSetMemberBody {
 }
 
 /// `GET /stores/{id}/images?since=`: the images whose file was written since
-/// an instant, each with its current marks (pan.ttl 0.4.20, goodlux 2026-11-06).
+/// an instant, each with its current marks (pan.ttl 0.4.20).
 #[derive(Serialize, ToSchema)]
 pub struct ChangesResponse {
     /// pand's instant, taken before the read: send it back as the next `since`.
@@ -594,7 +594,7 @@ pub struct WhoAmI {
     pub actor: Option<String>,
 }
 
-/// Every request passes here once, before its handler (goodlux, 2026-11-16).
+/// Every request passes here once, before its handler.
 /// The configured provider reads the `Authorization` header; the answer is
 /// left on the request for any handler that asks. A token that fails its
 /// check is answered 401 (RFC 6750). Nobody is refused for who they are:
@@ -675,7 +675,7 @@ async fn stores(State(d): State<Shared>) -> Json<Vec<StoreInfo>> {
 /// Store a media file in the default store. The request body IS the file:
 /// raw bytes, media type in `Content-Type`. Nothing else is sent — whatever
 /// XMP the file carries is its metadata (a producer writes its block into the
-/// image before handing it over; Rob, 2026-09-04). Pan reads that XMP into
+/// image before handing it over). Pan reads that XMP into
 /// the graph, appends its own block, and never touches the rest. An image
 /// (PNG, JPEG, WebP, GIF, TIFF) becomes a pan:Image; an MP4 or MOV
 /// (`video/mp4`, `video/quicktime`) a pan:Video, stored as delivered with
@@ -740,8 +740,8 @@ async fn ingest(
             ))
         }
     };
-    // Pan stores media. A JSON or form body here is a caller still speaking
-    // Pool's wire; say so instead of filing its JSON as an image.
+    // Pan stores media. A JSON or form body here is a caller speaking
+    // some other wire; say so instead of filing its JSON as an image.
     if !(content_type.starts_with("image/")
         || content_type.starts_with("video/")
         || content_type.starts_with("audio/"))
@@ -1506,9 +1506,9 @@ async fn run_sparql(d: &Daemon, id: &str, sparql: &str) -> Result<Response, ApiE
         .map_err(|e| ApiError(StatusCode::NOT_FOUND, format!("{e:#}")))?;
     // The query runs on a blocking thread and this handler waits for it.
     // When the caller goes away the server drops this handler, the guard
-    // drops with it, and the query stops at its next step (goodlux,
-    // 2026-11-15). The query used to run on the handler's own thread, where
-    // nothing could stop it and it held one of the server's workers.
+    // drops with it, and the query stops at its next step. Run on the
+    // handler's own thread, nothing could stop the query and it would
+    // hold one of the server's workers.
     let stop = oxigraph::sparql::CancellationToken::new();
     let _guard = CancelOnDrop(stop.clone());
     let sparql = sparql.to_string();
@@ -2247,7 +2247,7 @@ async fn create_mediaset_in(
     let s2 = store.clone();
     let p = tokio::task::spawn_blocking(move || {
         let description = body.description.as_deref();
-        // A caller that names the id gets that id (goodlux, 2026-11-13); the
+        // A caller that names the id gets that id; the
         // same checks as a file arriving with relatedToId=<pan/VideoSet/id>.
         let title = body.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
         if title.is_some_and(|t| t.contains('\n') || t.contains('\r')) {
@@ -2299,9 +2299,9 @@ async fn rename_namespace(
 
 #[utoipa::path(post, path = "/pan/{org}/{store}/retype-dates", tag = "media", params(("org" = String, Path, description = "the store's org: the squad, or default"), ("store" = String, Path, description = "the store's name: a soul's user name, or a shared store's own name; GET /pan/stores lists both")),
     responses((status = 200, description = "Every date this store held as text is now xsd:dateTime, per property", body = RetypeDatesResponse), (status = 404, body = ErrorBody)))]
-/// A date is an `xsd:dateTime` in the graph (goodlux, 2026-11-15). Before
-/// that day a date read from a file's XMP was kept as text while the same
-/// date set through `/media/{id}/set` was typed, and the two sort apart.
+/// A date is an `xsd:dateTime` in the graph. A store written by an older
+/// pand may hold a date read from a file's XMP as text while the same
+/// date set through `/media/{id}/set` is typed, and the two sort apart.
 /// This brings a store's existing values into line: the graph only, no file
 /// is rewritten, and a second call changes nothing.
 async fn retype_dates(
@@ -2504,9 +2504,9 @@ async fn mediaset_member(
     mediaset_response(&store, kind, &set_id).map(Json)
 }
 
-// ── A set inside one named store. Every soul has its own `conversational`
-// set (goodlux, 2026-11-25), so a bare set id names several sets and the
-// unscoped routes above answer "ambiguous"; these name the store. ──
+// ── A set inside one named store. Two stores may each hold a set with the
+// same id, so a bare set id can name several sets and the unscoped routes
+// above answer "ambiguous"; these name the store. ──
 
 #[utoipa::path(get, path = "/pan/{org}/{store}/imagesets/{id}", tag = "imageset", params(("org" = String, Path), ("store" = String, Path), ("id" = String, Path, description = "<pan/ImageSet/x>, full IRI, or bare id")),
     responses((status = 200, body = ImageSetResponse), (status = 404, body = ErrorBody)))]
@@ -2555,7 +2555,7 @@ async fn store_imageset_add(
     }))
 }
 
-// ── VideoSets (pan.ttl 0.4.26, goodlux 2026-11-12): the same doors, for clips ──
+// ── VideoSets (pan.ttl 0.4.26): the same routes, for clips ──
 
 #[utoipa::path(get, path = "/pan/videosets", tag = "imageset",
     responses((status = 200, body = Vec<ImageSetResponse>)))]
@@ -2767,7 +2767,7 @@ pub fn router(d: Shared) -> Router {
             get(store_sparql_get).post(store_sparql_post),
         )
         ;
-    // Everything pand answers is under /pan (goodlux, 2026-11-20): the first
+    // Everything pand answers is under /pan: the first
     // word of a URL says which program it is for, so Syrinx can pass
     // /pan/... straight through and a caller uses one shape for both.
     Router::new()
@@ -2781,8 +2781,8 @@ pub fn router(d: Shared) -> Router {
 
 /// Serve + run the stage ladder until ctrl-c or SIGTERM. Flushes every store
 /// on the way out. SIGTERM is what `pand stop`, `pand restart` and a
-/// terminal's task runner send; until 2026-11-10 it was unhandled, so it
-/// killed pand at once, mid-write of whatever it was writing.
+/// terminal's task runner send; unhandled, it would kill pand at once,
+/// mid-write of whatever it was writing.
 pub async fn serve(d: Shared) -> anyhow::Result<()> {
     let app = router(d.clone());
     let addr = format!("{}:{}", d.cfg.bind, d.cfg.port);

@@ -2,9 +2,9 @@
 //!
 //! Every instance address and the graph name in a store begin with the
 //! store's root: `https://repolex.ai/` for a store that belongs to nobody in
-//! particular, `https://repolex.ai/{squad}/{user}/` for a soul's store
-//! (goodlux, 2026-11-19). A store written before that day has the first
-//! root in every statement. This module rewrites it to the second.
+//! particular, `https://repolex.ai/{squad}/{user}/` for a soul's store.
+//! A store written under the first root has it in every statement. This
+//! module rewrites it to the second.
 //!
 //! What holds a full address, and so what is rewritten:
 //!
@@ -381,7 +381,7 @@ pub fn move_addresses(layout: &Layout, from: &str, to: &str, say: &dyn Fn(&str))
 mod tests {
     use super::*;
 
-    const TO: &str = "https://repolex.ai/7r1pl3f0rc3/w4r3z/";
+    const TO: &str = "https://repolex.ai/mysquad/alice/";
 
     fn mover() -> Mover {
         Mover::new(PLATFORM_ROOT, TO).unwrap()
@@ -391,24 +391,24 @@ mod tests {
     fn an_address_takes_the_root_and_everything_else_is_left() {
         let m = mover();
         let moved = |iri: &str| m.moved(iri).unwrap();
-        assert_eq!(moved("https://repolex.ai/pan/Image/abcd2345").as_deref(), Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/abcd2345"));
-        assert_eq!(moved("https://repolex.ai/pan/NamedGraph/pan").as_deref(), Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan"));
+        assert_eq!(moved("https://repolex.ai/pan/Image/abcd2345").as_deref(), Some("https://repolex.ai/mysquad/alice/pan/Image/abcd2345"));
+        assert_eq!(moved("https://repolex.ai/pan/NamedGraph/pan").as_deref(), Some("https://repolex.ai/mysquad/alice/pan/NamedGraph/pan"));
         assert_eq!(
             moved("https://repolex.ai/copia/Moment/sha256:93b4").as_deref(),
-            Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/copia/Moment/sha256:93b4")
+            Some("https://repolex.ai/mysquad/alice/copia/Moment/sha256:93b4")
         );
         // Ontology addresses, the wider web, and what is already moved.
         assert_eq!(moved("https://repolex.ai/ontology/pan/Image"), None);
         assert_eq!(moved("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"), None);
-        assert_eq!(moved("https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/abcd2345"), None);
+        assert_eq!(moved("https://repolex.ai/mysquad/alice/pan/Image/abcd2345"), None);
         // Under the old root and not namespace/Class/id: refused, not guessed.
-        assert!(m.moved("https://repolex.ai/7r1pl3f0rc3/s3lk13/pan/Image/abcd2345").is_err());
+        assert!(m.moved("https://repolex.ai/mysquad/bob/pan/Image/abcd2345").is_err());
         assert!(m.moved("https://repolex.ai/pan/Image").is_err());
         assert!(m.moved("https://repolex.ai/pan/image/abcd2345").is_err());
-        // An id with a path in it, as one real store holds: moved as it is.
+        // An id with a path in it: moved as it is.
         assert_eq!(
-            moved("https://repolex.ai/copia/Outfit/COMFY_URL/system_stats").as_deref(),
-            Some("https://repolex.ai/7r1pl3f0rc3/w4r3z/copia/Outfit/COMFY_URL/system_stats")
+            moved("https://repolex.ai/copia/Outfit/PART_ONE/part_two").as_deref(),
+            Some("https://repolex.ai/mysquad/alice/copia/Outfit/PART_ONE/part_two")
         );
     }
 
@@ -416,7 +416,7 @@ mod tests {
     fn a_move_back_takes_the_root_off_again() {
         let back = Mover::new(TO, PLATFORM_ROOT).unwrap();
         assert_eq!(
-            back.moved("https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/abcd2345").unwrap().as_deref(),
+            back.moved("https://repolex.ai/mysquad/alice/pan/Image/abcd2345").unwrap().as_deref(),
             Some("https://repolex.ai/pan/Image/abcd2345")
         );
         assert_eq!(back.moved("https://repolex.ai/ontology/pan/Image").unwrap(), None);
@@ -425,9 +425,9 @@ mod tests {
     #[test]
     fn only_a_move_between_the_platform_root_and_one_store_is_a_move() {
         assert!(Mover::new(PLATFORM_ROOT, PLATFORM_ROOT).is_err());
-        assert!(Mover::new(TO, "https://repolex.ai/7r1pl3f0rc3/m4xx/").is_err());
+        assert!(Mover::new(TO, "https://repolex.ai/mysquad/bob/").is_err());
         assert!(Mover::new("https://example.org/", TO).is_err());
-        assert!(Mover::new(PLATFORM_ROOT, "https://repolex.ai/7r1pl3f0rc3/w4r3z").is_err());
+        assert!(Mover::new(PLATFORM_ROOT, "https://repolex.ai/mysquad/alice").is_err());
     }
 
     #[test]
@@ -438,8 +438,8 @@ mod tests {
         let after = m.nquads(before).unwrap().unwrap();
         assert_eq!(
             after,
-            "<https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/a> <https://repolex.ai/ontology/pan/relatedToId> <https://repolex.ai/7r1pl3f0rc3/w4r3z/copia/Moment/m1> <https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan> .\n\
-             <https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/Image/a> <https://repolex.ai/ontology/pan/title> \"see <https://repolex.ai/pan/Image/a>\" <https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan> .\n"
+            "<https://repolex.ai/mysquad/alice/pan/Image/a> <https://repolex.ai/ontology/pan/relatedToId> <https://repolex.ai/mysquad/alice/copia/Moment/m1> <https://repolex.ai/mysquad/alice/pan/NamedGraph/pan> .\n\
+             <https://repolex.ai/mysquad/alice/pan/Image/a> <https://repolex.ai/ontology/pan/title> \"see <https://repolex.ai/pan/Image/a>\" <https://repolex.ai/mysquad/alice/pan/NamedGraph/pan> .\n"
         );
         // Text is text: an address written inside a title is not an address.
         assert_eq!(m.nquads(&after).unwrap(), None);
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(store.len().unwrap(), 3);
         for q in store.iter() {
             let q = q.unwrap().to_string();
-            assert!(q.contains("https://repolex.ai/7r1pl3f0rc3/w4r3z/pan/NamedGraph/pan"), "{q}");
+            assert!(q.contains("https://repolex.ai/mysquad/alice/pan/NamedGraph/pan"), "{q}");
             assert!(!q.contains("<https://repolex.ai/pan/") && !q.contains("<https://repolex.ai/copia/"), "{q}");
         }
         drop(store);
@@ -489,8 +489,8 @@ mod tests {
         assert!(old.iter().all(|q| q.unwrap().to_string().contains("<https://repolex.ai/pan/NamedGraph/pan>")));
         // The files moved with it; a file that is not a record file did not.
         let record = fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.nq")).unwrap();
-        assert!(record.contains("/7r1pl3f0rc3/w4r3z/copia/Moment/m1") && !record.contains("<https://repolex.ai/pan/"));
-        assert!(fs::read_to_string(layout.pocket.join("ImageSet/s.nq")).unwrap().contains("/7r1pl3f0rc3/w4r3z/pan/Image/a"));
+        assert!(record.contains("/mysquad/alice/copia/Moment/m1") && !record.contains("<https://repolex.ai/pan/"));
+        assert!(fs::read_to_string(layout.pocket.join("ImageSet/s.nq")).unwrap().contains("/mysquad/alice/pan/Image/a"));
         assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.json")).unwrap().contains("https://repolex.ai/pan/Image/a"));
         // A second move over a store already moved is refused, loudly.
         assert!(move_addresses(&layout, PLATFORM_ROOT, TO, &quiet).unwrap_err().to_string().contains("moved before"));
@@ -547,7 +547,7 @@ mod tests {
             (iri, pan.store.len().unwrap())
         };
         fs::create_dir_all(soul.join(".lex")).unwrap();
-        fs::write(soul.join(".lex/repo.yml"), "name: T\nsquad: 7r1pl3f0rc3\nusername: w4r3z\nvisibility: private\n").unwrap();
+        fs::write(soul.join(".lex/repo.yml"), "name: T\nsquad: mysquad\nusername: alice\nvisibility: private\n").unwrap();
         // Until it is moved the store opens in the shape it is in, and says so.
         {
             let pan = crate::Pan::open(&root).unwrap();

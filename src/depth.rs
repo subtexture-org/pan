@@ -1,17 +1,17 @@
 //! The depth stage — one monocular depth map per image, handled like every
-//! other enrichment (goodlux, 2026-09-16; issue #24).
+//! other enrichment (issue #24).
 //!
-//! The node (Salad percept-v1.7, Depth Anything V2 Base, m3rc 2026-09-16)
+//! The node (a remote percept service running Depth Anything V2 Base)
 //! answers `POST /percept/depth` with one JSON object: the map as a base64
 //! 8-bit grayscale PNG the size of the image, the raw `min`/`max` the map was
 //! normalized from, `width`/`height`, and the model / precision / provider
 //! that ran. In the map BRIGHT IS NEAR: the model predicts relative inverse
 //! depth, so after normalization 255 is the nearest point and 0 the farthest
-//! (checked on a real image, 2026-09-17).
+//! (checked on a real image).
 //!
 //! On disk, beside the record file the stage engine writes:
 //!   image/enrichment/depth/YYYY/MM/DD/<source file name>.depth.<model>.png   the map
-//!   image/enrichment/depth/YYYY/MM/DD/<source file name>.depth.<model>.json  everything else the node said
+//!   image/enrichment/depth/YYYY/MM/DD/<source file name>.depth.<model>.json  everything else the node answered
 //!   image/enrichment/depth/YYYY/MM/DD/<source file name>.depth.<model>.nq    the reference + Depth record
 //!
 //! The record keeps min and max on purpose: the map is normalized per image,
@@ -27,8 +27,7 @@ use crate::{gen_pan_id, write_atomic, Pan};
 pub const STAGE: &str = "depth";
 
 // ---- vocabulary ------------------------------------------------------------
-// Declared in pan.ttl 0.4.5 (ruled by goodlux 2026-09-17; the map polarity
-// comment there was corrected the same day). These are the local names as
+// Declared in pan.ttl. These are the local names as
 // the ontology spells them; the record is written through the same
 // enrichment path as pose/caption/regions, so it carries pan:id like every
 // other node.
@@ -81,7 +80,7 @@ impl DepthAnswer {
         Ok(bytes)
     }
 
-    /// Everything the node said except the map bytes, which live in their
+    /// Everything the node answered except the map bytes, which live in their
     /// own file: the sidecar JSON written beside the map.
     pub fn sidecar(&self, map_rel: &str) -> serde_json::Value {
         let mut m = self.extra.clone();
@@ -130,7 +129,7 @@ impl Pan {
         }
         write_atomic(&map_abs, &png).with_context(|| format!("write {}", map_abs.display()))?;
         // The node's own answer, whole, beside the map. Named on the
-        // reference as pan:modelReplyPath (goodlux, 2026-09-19).
+        // reference as pan:modelReplyPath.
         let answer_rel = self.enrichment_file(id, STAGE, model, "json")?;
         let side = self.layout.abs(&answer_rel);
         write_atomic(
@@ -183,7 +182,7 @@ mod tests {
             Some("depth-anything/Depth-Anything-V2-Base-hf")
         );
         assert_eq!(a.precision.as_deref(), Some("fp16-cuda"));
-        assert_eq!(a.provider.as_deref(), Some("salad"));
+        assert_eq!(a.provider.as_deref(), Some("remote"));
         let png = a.map_png().unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         // IHDR: 4x4, bit depth 8, colour type 0 (grayscale)
@@ -204,7 +203,7 @@ mod tests {
         let s = a.sidecar("image/data/depth/2026/09/17/x.m.png");
         assert!(s.get("depth_png_b64").is_none());
         assert_eq!(s["depth_png"], "image/data/depth/2026/09/17/x.m.png");
-        assert_eq!(s["provider"], "salad");
+        assert_eq!(s["provider"], "remote");
         assert_eq!(s["min"], -1.2637);
     }
 

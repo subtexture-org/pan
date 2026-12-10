@@ -3,7 +3,7 @@
 //! file holding the vectorData reference and the Embedding record, so the
 //! record is rebuildable from disk. The record's precision and provider are
 //! the values the SERVER reported; `pan:enrichmentModel` stays the index name pand
-//! embeds with (goodlux, 2026-09-05: one index for Mac and Salad vectors).
+//! embeds with (one index for local and remote vectors).
 
 use pan::Pan;
 
@@ -98,7 +98,7 @@ fn one_embed_run_lands_npy_json_record_file_graph_and_xmp() {
         side["model"], "Qwen/Qwen3-VL-Embedding-2B",
         "the server's own model id is kept verbatim in the .json"
     );
-    assert_eq!(side["provider"], "salad");
+    assert_eq!(side["provider"], "remote");
     // The server's answer is named on the reference (pan:modelReplyPath), so
     // the graph knows the file exists and a sweep can tell it from litter.
     let named = match store
@@ -137,7 +137,7 @@ fn one_embed_run_lands_npy_json_record_file_graph_and_xmp() {
         "{text}"
     );
     assert!(
-        text.contains(&format!("<{ns}provider> \"salad\"")),
+        text.contains(&format!("<{ns}provider> \"remote\"")),
         "{text}"
     );
     assert!(text.contains(&format!("<{ns}enrichmentModel> \"{INDEX}\"")), "{text}");

@@ -19,9 +19,9 @@ name = "pand"
 path = "src/bin/pand.rs"
 
 [dependencies]
-# The crown-jewel pair — exactly what Pool's proven vector core uses.
+# The core pair: oxigraph for the graph, usearch (below) for the vectors.
 oxigraph = { version = "0.5.6", features = ["rdf-12"] }
-# The stack's shared query preparation (m4xx's crate): a query that arrives
+# The stack's shared query preparation: a query that arrives
 # from outside is rewritten from the ontology before oxigraph sees it, so a
 # question asked with a subtexture: name finds what Pan stores under pan:.
 # spargebra is the parser oxigraph itself is built from; calamus works on its

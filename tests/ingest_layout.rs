@@ -1,4 +1,4 @@
-//! Where an arrival lands (goodlux, 2026-09-16): the source is always a PNG
+//! Where an arrival lands: the source is always a PNG
 //! under img/source/, a non-PNG arrival is kept as delivered under
 //! img/original/, the thumbnail is the _512 JPEG under img/jpg/.
 
@@ -179,8 +179,8 @@ fn a_tiff_arrival_converts_to_png_with_the_same_pixels() {
     );
 }
 
-/// pan issue #27: the Thumbnail's producedDate was in the graph but not in
-/// the image's XMP thumbnail struct. File and graph must say the same.
+/// pan issue #27: the Thumbnail's producedDate is in the graph and in the
+/// image's XMP thumbnail struct. File and graph must say the same.
 #[test]
 fn the_thumbnail_struct_in_the_file_carries_the_produced_date_the_graph_has() {
     let (_dir, store) = open();

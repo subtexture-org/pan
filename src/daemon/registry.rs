@@ -1,7 +1,7 @@
 //! Store registry — turns each configured directory into a named store.
 //!
-//! EVERY STORE IS AN ORG AND A NAME (goodlux, 2026-11-20): `7r1pl3f0rc3/s3lk13`,
-//! `7r1pl3f0rc3/salon`, `default/screenshots`, `default/default`. Together
+//! EVERY STORE IS AN ORG AND A NAME: `mysquad/alice`, `mysquad/shared`,
+//! `default/screenshots`, `default/default`. Together
 //! they are the store's id, the one thing a route, a log line, `/pan/stores`
 //! and a folder on a media volume call it. No hash and no cut of one names a
 //! store anywhere.
@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// A soul's store is named by its user name and nothing in the entry is
-    /// derived from the genesis SHA (goodlux, 2026-11-20).
+    /// derived from the genesis SHA.
     #[test]
     fn a_soul_store_is_named_by_its_username() {
         let dir = tempfile::tempdir().unwrap();
@@ -206,12 +206,12 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".lex")).unwrap();
         std::fs::write(
             dir.path().join(".lex/repo.yml"),
-            "kit: soul\nsquad: 7r1pl3f0rc3\nusername: \"s3lk13\"\ngenesis_sha: 700c5bd4a969723107c1b92b83c0f1ec1497d9d4\n",
+            "kit: soul\nsquad: mysquad\nusername: \"alice\"\ngenesis_sha: 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n",
         )
         .unwrap();
         let e = resolve_one(dir.path()).unwrap();
-        assert_eq!(e.id, "7r1pl3f0rc3/s3lk13");
-        assert_eq!((e.org.as_str(), e.name.as_str()), ("7r1pl3f0rc3", "s3lk13"));
+        assert_eq!(e.id, "mysquad/alice");
+        assert_eq!((e.org.as_str(), e.name.as_str()), ("mysquad", "alice"));
         assert_eq!(e.root, dir.path().join(".pan"));
         assert!(e.is_repo);
     }
@@ -233,7 +233,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".lex")).unwrap();
         std::fs::write(
             dir.path().join(".lex/repo.yml"),
-            "squad: testsquad\nusername: 700c5b\ngenesis_sha: 700c5bd4\n",
+            "squad: testsquad\nusername: 0a1b2c\ngenesis_sha: 0a1b2c3d\n",
         )
         .unwrap();
         assert!(resolve_one(dir.path()).is_err());
@@ -242,14 +242,14 @@ mod tests {
     #[test]
     fn a_shared_store_is_a_bare_folder_that_names_its_org() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("pan.yml"), "org: 7r1pl3f0rc3\nstorage_id: salon\n").unwrap();
-        assert_eq!(resolve_one(dir.path()).unwrap().id, "7r1pl3f0rc3/salon");
+        std::fs::write(dir.path().join("pan.yml"), "org: mysquad\nstorage_id: shared\n").unwrap();
+        assert_eq!(resolve_one(dir.path()).unwrap().id, "mysquad/shared");
     }
 
     #[test]
     fn an_org_named_like_a_route_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("pan.yml"), "org: media\nstorage_id: salon\n").unwrap();
+        std::fs::write(dir.path().join("pan.yml"), "org: media\nstorage_id: shared\n").unwrap();
         assert!(resolve_one(dir.path()).is_err());
     }
 
@@ -258,7 +258,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         std::fs::create_dir_all(dir.path().join(".lex")).unwrap();
-        std::fs::write(dir.path().join(".lex/repo.yml"), "username: s3lk13\n").unwrap();
+        std::fs::write(dir.path().join(".lex/repo.yml"), "username: alice\n").unwrap();
         let why = resolve_one(dir.path()).unwrap_err().to_string();
         assert!(why.contains("has no squad: line"), "{why}");
     }

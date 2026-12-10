@@ -1,8 +1,8 @@
 //! The face stage — every face in an image, handled like pose: one record
 //! per face, all in one file, hung off one reference on the image
-//! (pan.ttl 0.4.21, goodlux 2026-11-09).
+//! (declared in pan.ttl).
 //!
-//! The node (katoptron, InsightFace buffalo_l on CPU, m3rc 2026-11-06)
+//! The node (face-server, InsightFace buffalo_l on CPU)
 //! answers `POST /percept/face` with one JSON object: `faces` (largest
 //! first; `[]` when none), `width`/`height` of the image it saw, and the
 //! model / precision / provider that ran. Each face: `bbox` `[x1,y1,x2,y2]`
@@ -157,7 +157,7 @@ impl Pan {
             f.checked(n)?;
         }
         // The node's own answer, whole, beside the record. Named on the
-        // reference as pan:modelReplyPath (goodlux, 2026-09-19).
+        // reference as pan:modelReplyPath.
         let answer_rel = self.enrichment_file(id, STAGE, model, "json")?;
         let side = self.layout.abs(&answer_rel);
         if let Some(p) = side.parent() {
@@ -198,10 +198,9 @@ impl Pan {
             self.index_insert(face_id, model, vec, None)?;
         }
         // The index is saved by the daemon's flush loop, on stop and on
-        // drop, not here: a save rewrites the whole index file, 437 MB on a
-        // store of 200,000 faces, and doing that after every image wrote the
-        // disk at about 500 MB/s and held the stage to one image a second
-        // (2026-11-11).
+        // drop, not here: a save rewrites the whole index file, hundreds of
+        // megabytes on a store of a few hundred thousand faces, and doing
+        // that after every image holds the stage to about one image a second.
         let rel = self.write_enrichment(
             id,
             STAGE,
@@ -253,22 +252,22 @@ mod tests {
         assert_eq!((a.width, a.height), (Some(1024), Some(1536)));
         assert_eq!(a.model.as_deref(), Some("insightface/buffalo_l"));
         assert_eq!(a.precision.as_deref(), Some("fp32-onnx-cpu"));
-        assert_eq!(a.provider.as_deref(), Some("katoptron"));
+        assert_eq!(a.provider.as_deref(), Some("face-server"));
         let faces = a.faces.as_ref().unwrap();
         assert_eq!(faces.len(), 1);
         let f = &faces[0];
         f.checked(0).unwrap();
-        assert_eq!(f.bbox_text(), "323.5,159.3,711.7,620.8");
+        assert_eq!(f.bbox_text(), "300,200,700,700");
         assert_eq!(
             f.landmarks_text(),
-            "476.5,335.5;647.5,364.1;579.3,446.2;442.2,472.7;624,497.3"
+            "400,400;600,400;500,500;420,600;580,600"
         );
-        assert_eq!(f.head_pose_text().as_deref(), Some("-1.08,18.82,11.37"));
+        assert_eq!(f.head_pose_text().as_deref(), Some("0,10,5"));
         assert_eq!(f.embedding.len(), 512);
         let norm: f32 = f.embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-3, "unit length, got {norm}");
         // The guesses and the long landmark sets are carried, not read.
-        assert_eq!(f.extra["age"], 29);
+        assert_eq!(f.extra["age"], 30);
         assert_eq!(f.extra["sex"], "F");
         assert_eq!(f.extra["landmark_2d_106"].as_array().unwrap().len(), 106);
         assert_eq!(f.extra["landmark_3d_68"].as_array().unwrap().len(), 68);

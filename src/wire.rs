@@ -1,7 +1,7 @@
 //! What Pan puts on the wire to a CAPTION provider — and only a caption
 //! provider.
 //!
-//! Rob, 2026-09-05: the stored PNG carries Horae's copia block and Pan's own
+//! The stored PNG carries its producer's copia block and Pan's own
 //! block in its XMP. A captioning model must not see that data (it would read
 //! the scene description it is supposed to produce), and a third-party API
 //! must not receive it (it is the soul's data, not the provider's). So Pan
@@ -9,12 +9,12 @@
 //! re-encoded as a same-size, high-quality JPEG. No metadata survives a
 //! decode-to-pixels round trip — there is no "strip" step to get wrong.
 //!
-//! This is Pan's job, not Iris's (Rob, 2026-09-05): the only way to
+//! This is Pan's job, not Iris's: the only way to
 //! guarantee one standard and no leak is for the producer of the wire bytes
 //! to be the one that makes them. Nothing en route may massage the data.
 //!
-//! Pose, segment and depth get the same kind of copy at quality 90 (goodlux,
-//! 2026-11-04): same pixel size, so the geometry they return is still in the
+//! Pose, segment and depth get the same kind of copy at quality 90:
+//! same pixel size, so the geometry they return is still in the
 //! stored image's pixel space, and about a fifth of the bytes, which matters
 //! because the upload link is the cap on every perception pass (a 3.5 MB
 //! PNG is a 0.6 MB JPEG). Embed keeps receiving the stored PNG byte for
@@ -26,8 +26,8 @@ use image::ImageReader;
 use std::io::Cursor;
 
 /// JPEG quality for the caption wire copy. High enough that the caption
-/// model sees what a viewer sees; Phala's own ingest takes JPEG readily
-/// (m3rc measured: raw PNG 200 s timeout, JPEG 37 s).
+/// model sees what a viewer sees; a hosted caption provider takes JPEG far
+/// more readily than a raw PNG, which can run into its request timeout.
 pub const CAPTION_JPEG_QUALITY: u8 = 92;
 
 /// JPEG quality for the pose, segment and depth copy. Keypoints, outlines
@@ -93,8 +93,8 @@ mod tests {
         assert_eq!((back.width(), back.height()), (40, 24));
     }
 
-    /// A PNG that carries an XMP packet in an iTXt chunk, the way Horae's
-    /// output does — the thing that must NOT reach the caption provider.
+    /// A PNG that carries an XMP packet in an iTXt chunk, the way a
+    /// producer's output does — the thing that must NOT reach the caption provider.
     fn png_with_xmp(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbaImage::from_fn(w, h, |x, y| {
             image::Rgba([(x % 256) as u8, (y % 256) as u8, 7, 200])

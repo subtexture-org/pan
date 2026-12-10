@@ -1,7 +1,7 @@
 //! `pan set` / `pan unset` over the Pan core (issue #19): a person's facts —
 //! rating, isPicked, isRejected — land in the graph AND in the image's XMP,
 //! overwrite on re-set, come off on unset, and every other property is refused
-//! with the settable list (goodlux, 2026-09-16).
+//! with the settable list.
 
 use pan::Pan;
 
@@ -125,8 +125,8 @@ fn refusals_name_the_problem_and_write_nothing() {
     assert!(e.contains("0 to 5"), "{e}");
 
     // A field the caption stage writes may be overwritten by hand: pan set
-    // accepts every property pan.ttl declares on an image (goodlux,
-    // 2026-09-22). A name the ontology does not declare is still refused.
+    // accepts every property pan.ttl declares on an image. A name the
+    // ontology does not declare is still refused.
     store
         .set_fields(&id, &[("shortCaption".into(), serde_json::json!("mine"))])
         .unwrap();
@@ -176,9 +176,9 @@ fn refusals_name_the_problem_and_write_nothing() {
 
 #[test]
 fn related_to_id_adds_links_one_at_a_time_and_unset_names_the_one_to_drop() {
-    // goodlux, 2026-11-12: putting media in a set and linking a render to the
-    // image it was made from must be one key=value on set or put, never an
-    // XMP upload. relatedToId ADDS a link; the links already there stay.
+    // Putting media in a set and linking a render to the image it was made
+    // from must be one key=value on set or put, never an XMP upload.
+    // relatedToId ADDS a link; the links already there stay.
     let (_dir, store) = open();
     let a = store.put(&make_png(8, 8, 11), Some("image/png")).unwrap().id;
     let b = store.put(&make_png(8, 8, 12), Some("image/png")).unwrap().id;
