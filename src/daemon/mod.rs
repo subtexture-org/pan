@@ -11,6 +11,7 @@
 //! caption, pose, regions are STAGES — is found by asking the graph what is
 //! missing, done, and recorded, one image at a time.
 
+pub mod access;
 pub mod calllog;
 pub mod client;
 pub mod config;
@@ -63,6 +64,9 @@ pub struct Daemon {
     pub started_at: chrono::DateTime<chrono::Utc>,
     /// Model calls of the last two hours, for a health answer.
     pub telemetry: telemetry::Telemetry,
+    /// The auth mode in force, re-read from the shared configuration every
+    /// few seconds.
+    pub mode: access::ModeCache,
     /// Since this process started — what `pand status` reports, so anyone
     /// can see at a glance whether the thing that makes model calls is
     /// making them.
@@ -157,6 +161,7 @@ impl Daemon {
             started: Instant::now(),
             started_at: chrono::Utc::now(),
             telemetry: telemetry::Telemetry::default(),
+            mode: access::ModeCache::default(),
         })
     }
 

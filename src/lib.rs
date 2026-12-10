@@ -1565,6 +1565,63 @@ impl Pan {
         &self.addr
     }
 
+    /// Who may read the store, as its repo declares.
+    pub fn visibility(&self) -> address::Visibility {
+        self.visibility
+    }
+
+    /// Whom a shared store is shared with: the souls and squads the graph's
+    /// own description names, each by its address.
+    pub fn readable_by(&self) -> Vec<String> {
+        let graph_node = self.addr.graph_node();
+        self.store
+            .quads_for_pattern(
+                Some((&graph_node).into()),
+                Some(pan_iri("readableBy").as_ref()),
+                None,
+                Some(oxigraph::model::GraphNameRef::DefaultGraph),
+            )
+            .filter_map(|q| match q.ok()?.object {
+                Term::NamedNode(n) => Some(n.into_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Say whom a shared store is shared with, replacing whoever was named
+    /// before: each a soul's address or a squad's. The list is kept in the
+    /// graph's own description. It lets nobody in unless the store's
+    /// visibility is `shared`.
+    pub fn share_with(&self, readers: &[String]) -> Result<()> {
+        let graph_node = self.addr.graph_node();
+        let home = oxigraph::model::GraphName::DefaultGraph;
+        let named: Vec<Quad> = readers
+            .iter()
+            .map(|r| {
+                let reader = NamedNode::new(r.trim_end_matches('/')).map_err(|e| anyhow!("{r} is not an address: {e}"))?;
+                Ok(Quad::new(graph_node.clone(), pan_iri("readableBy"), reader, home.clone()))
+            })
+            .collect::<Result<_>>()?;
+        let before: Vec<Quad> = self
+            .store
+            .quads_for_pattern(
+                Some((&graph_node).into()),
+                Some(pan_iri("readableBy").as_ref()),
+                None,
+                Some(home.as_ref()),
+            )
+            .collect::<std::result::Result<_, _>>()?;
+        let mut t = self.store.start_transaction()?;
+        for q in &before {
+            t.remove(q.as_ref());
+        }
+        for q in &named {
+            t.insert(q.as_ref());
+        }
+        t.commit().context("commit the readers of the store")?;
+        Ok(())
+    }
+
     /// `(stored root, declared root)` when the data in the store is under
     /// one root and the repo's `.lex/repo.yml` declares another: the store
     /// is open under the stored root and its addresses are waiting to be

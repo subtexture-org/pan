@@ -2390,8 +2390,8 @@ dependencies = [
 
 [[package]]
 name = "tessera"
-version = "0.1.1"
-source = "git+https://github.com/repolex-ai/tessera?rev=1142eb6#1142eb66066624ebfa405b7679b3731e72b8fc4f"
+version = "0.1.3"
+source = "git+https://github.com/repolex-ai/tessera?rev=b3d83914aa6b138a94a6b5d145eaed670c862125#b3d83914aa6b138a94a6b5d145eaed670c862125"
 dependencies = [
  "base64",
  "ed25519-dalek",

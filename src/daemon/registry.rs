@@ -37,6 +37,9 @@ pub struct StoreEntry {
     /// The configured path as written (what `default:` is matched against).
     pub declared: PathBuf,
     pub is_repo: bool,
+    /// The first commit of the soul's repo, as `.lex/repo.yml` records it.
+    /// A token proves which repo its holder is by this.
+    pub genesis: Option<String>,
 }
 
 pub fn resolve_all(declared: &[PathBuf]) -> Result<Vec<StoreEntry>> {
@@ -81,6 +84,7 @@ pub fn resolve_one(declared: &Path) -> Result<StoreEntry> {
             root: declared.join(".pan"),
             declared: declared.to_path_buf(),
             is_repo: true,
+            genesis: repo_yml_value(declared, "genesis_sha"),
         });
     }
     let cfg = crate::config::PanConfig::load(declared)?;
@@ -100,6 +104,7 @@ pub fn resolve_one(declared: &Path) -> Result<StoreEntry> {
         root: declared.to_path_buf(),
         declared: declared.to_path_buf(),
         is_repo: false,
+        genesis: None,
     })
 }
 

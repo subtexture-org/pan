@@ -29,6 +29,7 @@ use utoipa_swagger_ui::SwaggerUi;
 use super::calllog::{CallLine, Meter};
 use super::client::CallError;
 use super::stages;
+use super::access::{self, Need};
 use super::Daemon;
 use crate::{bare_id, MediaState, PAN_NS};
 
@@ -78,10 +79,45 @@ pub struct StoreInfo {
     pub org: String,
     /// A soul's user name, or a shared store's own name: the `{store}`.
     pub store: String,
-    /// The folder on this machine the store lives in.
-    pub root: String,
+    /// What every data address in the store starts with; a query is read
+    /// with it as its `BASE`.
+    pub base: String,
+    /// The folder on this machine the store belongs to: a soul's repo, or a
+    /// bare store's own folder. Left out for a caller who may not read the
+    /// store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// How current the store is, as far as pand knows. Empty: pand is the
+    /// store's only writer, so what it serves is always current.
+    pub as_of: HashMap<String, String>,
+    /// Retired in favour of `folder`, and kept for one release: the folder
+    /// pand keeps the store's own files in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     pub is_default: bool,
     pub indexes: HashMap<String, IndexInfo>,
+    /// The store's named graphs, and for each whose it is and who may read
+    /// it. A router learns the access rules from here, with no query.
+    pub graphs: Vec<GraphInfo>,
+}
+
+/// One named graph of a store and who may read it.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphInfo {
+    /// The graph's name, a full IRI.
+    pub graph: String,
+    /// What the graph holds; `media` for a Pan store's one graph.
+    pub kind: String,
+    /// The soul the graph belongs to. Absent for a store outside any soul's
+    /// repo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// `private`, `shared` or `public`.
+    pub visibility: String,
+    /// The souls and squads a shared graph is shared with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub readable_by: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -111,6 +147,9 @@ pub struct HealthResponse {
     /// When this process started.
     #[serde(rename = "startedAt")]
     pub started_at: String,
+    /// `permissive` or `enforced`: whether a caller with no token is served.
+    #[serde(rename = "authMode")]
+    pub auth_mode: String,
     /// Model calls of the last two hours in 24 five-minute buckets, oldest
     /// first, with the same numbers per stage under `byKind`. Kept in
     /// memory since the start; a restart begins it again at zero.
@@ -453,21 +492,60 @@ pub struct ErrorBody {
 
 // ── Errors ──────────────────────────────────────────────────────────────────
 
-pub struct ApiError(StatusCode, String);
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+    /// The `WWW-Authenticate` header a refusal carries (RFC 6750).
+    challenge: Option<String>,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, message: String) -> Self {
+        ApiError { status, message, challenge: None }
+    }
+
+    /// The answer to a caller the access rules turned away: 401 when no
+    /// token was sent, 403 when the token's holder may not do this.
+    fn refused(why: tessera::Denial) -> Self {
+        ApiError {
+            status: StatusCode::from_u16(why.http_status()).unwrap_or(StatusCode::FORBIDDEN),
+            message: why.reason().to_string(),
+            challenge: why.www_authenticate(),
+        }
+    }
+}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(ErrorBody { error: self.1 })).into_response()
+        let body = Json(ErrorBody { error: self.message });
+        match self.challenge {
+            Some(challenge) => (self.status, [(header::WWW_AUTHENTICATE, challenge)], body).into_response(),
+            None => (self.status, body).into_response(),
+        }
     }
+}
+
+/// Turn the caller of the request in hand away unless they may do `need` to
+/// `store`.
+fn gate(d: &Daemon, store: &super::StoreHandle, need: Need) -> Result<(), ApiError> {
+    d.permits(access::caller().as_ref(), store, need).map_err(ApiError::refused)
+}
+
+/// The store a request names (the default when it names none), once the
+/// caller is known to be allowed `need` on it.
+fn store_named(d: &Daemon, named: Option<&str>, need: Need) -> Result<Arc<super::StoreHandle>, ApiError> {
+    let store = d.store_for(named).map_err(map_err)?;
+    gate(d, &store, need)?;
+    Ok(store)
 }
 
 fn map_err(e: anyhow::Error) -> ApiError {
     let msg = format!("{e:#}");
     if msg.contains("not found") || msg.contains("there is no store named") {
-        ApiError(StatusCode::NOT_FOUND, msg)
+        ApiError::new(StatusCode::NOT_FOUND, msg)
     } else if msg.contains("already exists") {
         // A set id the caller named is taken: the caller picks another.
-        ApiError(StatusCode::CONFLICT, msg)
+        ApiError::new(StatusCode::CONFLICT, msg)
     } else if msg.contains("unknown prefix")
         || msg.contains("invalid")
         || msg.contains("SPARQL error")
@@ -494,10 +572,10 @@ fn map_err(e: anyhow::Error) -> ApiError {
         || msg.contains("relatedToId")
         || msg.contains("Nothing was changed")
     {
-        ApiError(StatusCode::BAD_REQUEST, msg)
+        ApiError::new(StatusCode::BAD_REQUEST, msg)
     } else {
         tracing::error!("internal error: {msg}");
-        ApiError(
+        ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal error".to_string(),
         )
@@ -568,6 +646,7 @@ async fn health(State(d): State<Shared>) -> Json<HealthResponse> {
             .model_calls
             .load(std::sync::atomic::Ordering::Relaxed),
         counts,
+        auth_mode: d.auth_mode().as_str().to_string(),
         started_at: d
             .started_at
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -614,8 +693,8 @@ async fn identify(
         .unwrap_or(0);
     match d.cfg.identity.identify(authorization, now) {
         Ok(caller) => {
-            req.extensions_mut().insert(super::identity::Seen(caller));
-            next.run(req).await
+            req.extensions_mut().insert(super::identity::Seen(caller.clone()));
+            access::as_caller(caller, next.run(req)).await
         }
         Err(why) => (
             StatusCode::UNAUTHORIZED,
@@ -648,11 +727,29 @@ async fn stores(State(d): State<Shared>) -> Json<Vec<StoreInfo>> {
     Json(
         d.stores
             .iter()
-            .map(|s| StoreInfo {
+            .map(|s| {
+                // Where a store sits on disk is told only to a caller who
+                // may read it.
+                let readable = d.may_read(s);
+                StoreInfo {
                 org: s.entry.org.clone(),
                 store: s.entry.name.clone(),
-                root: s.entry.root.display().to_string(),
+                base: s.pan.addresses().root().to_string(),
+                folder: readable.then(|| s.entry.declared.display().to_string()),
+                as_of: HashMap::new(),
+                root: readable.then(|| s.entry.root.display().to_string()),
                 is_default: s.entry.id == d.default_id,
+                graphs: s
+                    .graphs()
+                    .into_iter()
+                    .map(|g| GraphInfo {
+                        graph: g.graph,
+                        kind: g.kind.unwrap_or_default(),
+                        owner: g.owner,
+                        visibility: g.visibility.as_str().to_string(),
+                        readable_by: g.readable_by,
+                    })
+                    .collect(),
                 indexes: s
                     .pan
                     .index_stats()
@@ -667,6 +764,7 @@ async fn stores(State(d): State<Shared>) -> Json<Vec<StoreInfo>> {
                         )
                     })
                     .collect(),
+                }
             })
             .collect(),
     )
@@ -710,9 +808,9 @@ async fn ingest(
     headers: &axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<Delivered>), ApiError> {
-    let store = d.store_for(store_id).map_err(map_err)?;
+    let store = store_named(&d, store_id, Need::Write)?;
     if body.is_empty() {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "empty body: the request body must be the media file's bytes".into(),
         ));
@@ -734,7 +832,7 @@ async fn ingest(
         Some(ct) => ct,
         None if crate::xmp::is_png(&body) => "image/png".to_string(),
         None => {
-            return Err(ApiError(
+            return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "Content-Type required: the bytes are not a PNG and no media type was given".into(),
             ))
@@ -746,7 +844,7 @@ async fn ingest(
         || content_type.starts_with("video/")
         || content_type.starts_with("audio/"))
     {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("Content-Type {content_type} is not media. The request body must be the file itself (raw bytes, Content-Type image/png etc.); metadata travels inside the file's XMP."),
         ));
@@ -755,7 +853,7 @@ async fn ingest(
     let bytes = body.to_vec();
     let res = tokio::task::spawn_blocking(move || s.pan.put(&bytes, Some(&content_type)))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     d.counters
         .images_stored
@@ -783,14 +881,14 @@ async fn set_fields(
     AxPath(given): AxPath<String>,
     Json(body): Json<HashMap<String, serde_json::Value>>,
 ) -> Result<Json<FactsResponse>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Write)?;
     let mut fields: Vec<(String, serde_json::Value)> = body.into_iter().collect();
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     let s2 = store.clone();
     let id2 = id.clone();
     tokio::task::spawn_blocking(move || s2.pan.set_fields(&id2, &fields))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     facts_response(&store, &id).map(Json)
 }
@@ -803,12 +901,12 @@ async fn unset_fields(
     AxPath(given): AxPath<String>,
     Json(body): Json<Vec<String>>,
 ) -> Result<Json<FactsResponse>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Write)?;
     let s2 = store.clone();
     let id2 = id.clone();
     tokio::task::spawn_blocking(move || s2.pan.unset_fields(&id2, &body))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     facts_response(&store, &id).map(Json)
 }
@@ -826,7 +924,7 @@ async fn add_xmp(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Json<XmpAdded>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Write)?;
     let declared = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -837,15 +935,15 @@ async fn add_xmp(
         || declared == "application/xml"
         || declared == "text/xml")
     {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("Content-Type {declared} is not RDF/XML. The body is the rdf:Description elements themselves, Content-Type application/rdf+xml."),
         ));
     }
     let fragment = String::from_utf8(body.to_vec())
-        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("XMP to add is not UTF-8: {e}")))?;
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("XMP to add is not UTF-8: {e}")))?;
     if fragment.trim().is_empty() {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "empty body: send the rdf:Description elements to add".into(),
         ));
@@ -854,7 +952,7 @@ async fn add_xmp(
     let id2 = id.clone();
     let added = tokio::task::spawn_blocking(move || s2.pan.add_xmp(&id2, &fragment))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     tracing::info!(store = %store.entry.id, id = %id, statements = added.statements, inserted = added.inserted, "xmp added");
     Ok(Json(XmpAdded {
@@ -875,9 +973,9 @@ async fn redo(
     AxPath(given): AxPath<String>,
     Json(body): Json<RedoBody>,
 ) -> Result<Json<RedoResponse>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Write)?;
     let Some(link) = stages::link_for(&body.stage) else {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("{} is not a stage; one of {}", body.stage, stages::STAGES.join(", ")),
         ));
@@ -886,7 +984,7 @@ async fn redo(
     // of one forgets only its own model's vector, so the others survive.
     let model = if link == "vectorData" {
         Some(d.cfg.models.get(body.stage.as_str()).map(|m| m.label()).ok_or_else(|| {
-            ApiError(
+            ApiError::new(
                 StatusCode::BAD_REQUEST,
                 format!("the {} stage is not in config.yml, so pand cannot tell which model's vector to forget", body.stage),
             )
@@ -898,7 +996,7 @@ async fn redo(
     let id2 = id.clone();
     let r = tokio::task::spawn_blocking(move || s2.pan.forget_enrichment_of(&id2, link, model.as_deref()))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(RedoResponse {
         id: media_iri_bracket(&store.pan, &store.pan.addresses().instance_iri("Image", &id)),
@@ -924,12 +1022,13 @@ fn facts_response(store: &Arc<super::StoreHandle>, id: &str) -> Result<FactsResp
     })
 }
 
-fn locate(d: &Daemon, given: &str) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
+fn locate(d: &Daemon, given: &str, need: Need) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
     let id = bare_id(given);
     let store = d
         .locate(&id)
         .map_err(map_err)?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("id not found: {given}")))?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("id not found: {given}")))?;
+    gate(d, &store, need)?;
     Ok((store, id))
 }
 
@@ -946,10 +1045,10 @@ async fn get_media(
     AxPath(given): AxPath<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let (abs, media_type) = store.pan.media_file(&id).map_err(map_err)?;
     let mut file = tokio::fs::File::open(&abs).await.map_err(|e| {
-        ApiError(
+        ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("read media {}: {e}", abs.display()),
         )
@@ -957,7 +1056,7 @@ async fn get_media(
     let len = file
         .metadata()
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("stat media: {e}")))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("stat media: {e}")))?
         .len();
     let range = headers
         .get(header::RANGE)
@@ -988,7 +1087,7 @@ async fn get_media(
     use tokio::io::AsyncSeekExt;
     if start > 0 {
         file.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| {
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("seek media: {e}"))
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("seek media: {e}"))
         })?;
     }
     use tokio::io::AsyncReadExt;
@@ -1040,21 +1139,21 @@ async fn get_thumbnail(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Response, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let facts = store.pan.facts_for(&id).map_err(map_err)?;
     let node = facts
         .iter()
         .find(|(p, _)| p == &format!("{PAN_NS}thumbnail"))
         .and_then(|(_, v)| v.first().cloned())
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no thumbnail for {given}")))?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("no thumbnail for {given}")))?;
     let path = store
         .pan
         .node_field(&node, "path")
         .map_err(map_err)?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "thumbnail node has no path".into()))?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "thumbnail node has no path".into()))?;
     let abs = store.pan.layout.abs(&path);
     let bytes = tokio::fs::read(&abs).await.map_err(|e| {
-        ApiError(
+        ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("read thumbnail: {e}"),
         )
@@ -1072,7 +1171,7 @@ async fn get_embedding(
     AxPath(given): AxPath<String>,
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let index = q
         .get("index")
         .cloned()
@@ -1084,12 +1183,12 @@ async fn get_embedding(
     let abs = store.pan.layout.abs(&rel);
     let bytes = tokio::fs::read(&abs).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            ApiError(
+            ApiError::new(
                 StatusCode::NOT_FOUND,
                 format!("no embedding for {given} in index {index} yet"),
             )
         } else {
-            ApiError(
+            ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("read embedding: {e}"),
             )
@@ -1182,7 +1281,7 @@ async fn delete_media(
     axum::Extension(seen): axum::Extension<super::identity::Seen>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<TrashedOut>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Write)?;
     let s2 = store.clone();
     let (by, through) = seen.0.map(|c| (Some(c.subject), c.actor)).unwrap_or_default();
     let trashed = tokio::task::spawn_blocking(move || {
@@ -1191,7 +1290,7 @@ async fn delete_media(
         Ok::<_, anyhow::Error>(t)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     Ok(Json(trashed_out(&d, &store.entry.id, trashed)))
 }
@@ -1202,11 +1301,11 @@ async fn delete_plan(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<TrashedOut>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let s2 = store.clone();
     let plan = tokio::task::spawn_blocking(move || s2.pan.delete_plan(&id))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(trashed_out(&d, &store.entry.id, plan)))
 }
@@ -1217,7 +1316,7 @@ async fn store_trash(
     State(d): State<Shared>,
     StoreKey(store_id): StoreKey,
 ) -> Result<Json<Vec<TrashedOut>>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     let list = store.pan.trash_list().map_err(map_err)?;
     Ok(Json(list.into_iter().map(|t| trashed_out(&d, &store.entry.id, t)).collect()))
 }
@@ -1228,11 +1327,11 @@ async fn empty_store_trash(
     State(d): State<Shared>,
     StoreKey(store_id): StoreKey,
 ) -> Result<Json<Vec<TrashedOut>>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Write)?;
     let s2 = store.clone();
     let gone = tokio::task::spawn_blocking(move || s2.pan.trash_empty())
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(gone.into_iter().map(|t| trashed_out(&d, &store.entry.id, t)).collect()))
 }
@@ -1251,10 +1350,11 @@ async fn restore_trashed(
         }
     }
     let store = match holders.len() {
-        0 => return Err(ApiError(StatusCode::NOT_FOUND, format!("not found in any store's trash: {given}"))),
+        0 => return Err(ApiError::new(StatusCode::NOT_FOUND, format!("not found in any store's trash: {given}"))),
         1 => holders.remove(0),
-        n => return Err(ApiError(StatusCode::BAD_REQUEST, format!("{given} is in the trash of {n} stores — ambiguous"))),
+        n => return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("{given} is in the trash of {n} stores — ambiguous"))),
     };
+    gate(&d, &store, Need::Write)?;
     let s2 = store.clone();
     let r = tokio::task::spawn_blocking(move || {
         let r = s2.pan.trash_restore(&id)?;
@@ -1262,7 +1362,7 @@ async fn restore_trashed(
         Ok::<_, anyhow::Error>(r)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     Ok(Json(RestoredOut {
         id: r.id,
@@ -1280,7 +1380,7 @@ async fn get_facts(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<FactsResponse>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let facts = store.pan.facts_for(&id).map_err(map_err)?;
     let iri = store
         .pan
@@ -1301,12 +1401,12 @@ async fn get_state(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<StateResponse>, ApiError> {
-    let (store, id) = locate(&d, &given)?;
+    let (store, id) = locate(&d, &given, Need::Read)?;
     let st: MediaState = store
         .pan
         .state_for(&id)
         .map_err(map_err)?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("id not found: {given}")))?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("id not found: {given}")))?;
     let present = |link: &str| -> Vec<String> {
         st.enrichment
             .iter()
@@ -1381,7 +1481,7 @@ async fn get_state(
 #[utoipa::path(post, path = "/pan/query", tag = "query", request_body = QueryBody,
     responses((status = 200, description = "W3C sparql-results+json (SELECT/ASK) or N-Triples (CONSTRUCT/DESCRIBE)"), (status = 400, body = ErrorBody)))]
 async fn query(State(d): State<Shared>, Json(body): Json<QueryBody>) -> Result<Response, ApiError> {
-    let store = d.store_for(body.store.as_deref()).map_err(map_err)?;
+    let store = store_named(&d, body.store.as_deref(), Need::Read)?;
     run_sparql_on(store, &body.query).await
 }
 
@@ -1394,13 +1494,13 @@ async fn store_images_changed(
     StoreKey(store_id): StoreKey,
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     let since = q.get("since").cloned();
     let s = store.clone();
     let (snapshot, rows) = tokio::task::spawn_blocking(move || s.pan.updated_since(since.as_deref()))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     let body = ChangesResponse {
         snapshot: snapshot.clone(),
         store: store.entry.id.clone(),
@@ -1419,7 +1519,7 @@ async fn store_images_changed(
     resp.headers_mut().insert(
         header::HeaderName::from_static("x-pan-snapshot"),
         header::HeaderValue::from_str(&snapshot)
-            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
     );
     Ok(resp)
 }
@@ -1444,7 +1544,7 @@ async fn store_sparql_post(
         .unwrap_or("");
     let sparql = if ct.starts_with("application/x-www-form-urlencoded") {
         form_query(&body).ok_or_else(|| {
-            ApiError(
+            ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "form body has no query= field".into(),
             )
@@ -1466,7 +1566,7 @@ async fn store_sparql_get(
     let sparql = q
         .get("query")
         .cloned()
-        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "missing ?query=".into()))?;
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "missing ?query=".into()))?;
     run_sparql(&d, &id, &sparql).await
 }
 
@@ -1502,7 +1602,8 @@ fn urlencoding_decode(s: &str) -> Option<String> {
 async fn run_sparql(d: &Daemon, id: &str, sparql: &str) -> Result<Response, ApiError> {
     let store = d
         .store_for(Some(id))
-        .map_err(|e| ApiError(StatusCode::NOT_FOUND, format!("{e:#}")))?;
+        .map_err(|e| ApiError::new(StatusCode::NOT_FOUND, format!("{e:#}")))?;
+    gate(d, &store, Need::Read)?;
     run_sparql_on(store, sparql).await
 }
 
@@ -1520,7 +1621,7 @@ async fn run_sparql_on(store: Arc<super::StoreHandle>, sparql: &str) -> Result<R
         serialize_results(results)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
 /// Cancels a query when the handler waiting on it is dropped.
@@ -1535,7 +1636,7 @@ impl Drop for CancelOnDrop {
 fn serialize_results(results: crate::QueryResults) -> Result<Response, ApiError> {
     use oxigraph::sparql::results::{QueryResultsFormat, QueryResultsSerializer};
     let ser = QueryResultsSerializer::from_format(QueryResultsFormat::Json);
-    let internal = |e: String| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let internal = |e: String| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e);
     match results {
         crate::QueryResults::Solutions(solutions) => {
             let mut w = ser
@@ -1602,7 +1703,7 @@ async fn embed_text(d: &Daemon, store: &super::StoreHandle, text: &str) -> Resul
         .filter(|m| m.enabled)
         .cloned()
         .ok_or_else(|| {
-            ApiError(
+            ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "search by text needs an embed endpoint in config.yml, and none is configured".into(),
             )
@@ -1634,11 +1735,11 @@ async fn embed_text(d: &Daemon, store: &super::StoreHandle, text: &str) -> Resul
     }
     match result {
         Ok(v) => Ok(v.vector),
-        Err(CallError::Transient(m)) => Err(ApiError(
+        Err(CallError::Transient(m)) => Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("the embed server did not answer: {m}"),
         )),
-        Err(CallError::Terminal(m)) => Err(ApiError(
+        Err(CallError::Terminal(m)) => Err(ApiError::new(
             StatusCode::BAD_GATEWAY,
             format!("the embed server refused the text: {m}"),
         )),
@@ -1657,20 +1758,24 @@ async fn search(
         .filter(|b| **b)
         .count();
     if given != 1 {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "send exactly one of vector, like (a stored image's id) or text".into(),
         ));
     }
     let like_id = body.like.as_deref().map(bare_id);
     let store = match (&body.store, &like_id) {
-        (None, Some(id)) => d.locate(id).map_err(map_err)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::NOT_FOUND,
-                format!("id not found: {}", body.like.as_deref().unwrap_or("")),
-            )
-        })?,
-        _ => d.store_for(body.store.as_deref()).map_err(map_err)?,
+        (None, Some(id)) => {
+            let store = d.locate(id).map_err(map_err)?.ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    format!("id not found: {}", body.like.as_deref().unwrap_or("")),
+                )
+            })?;
+            gate(&d, &store, Need::Read)?;
+            store
+        }
+        _ => store_named(&d, body.store.as_deref(), Need::Read)?,
     };
     let index = body
         .index
@@ -1684,10 +1789,10 @@ async fn search(
         let (id2, ix) = (id.clone(), index.clone());
         tokio::task::spawn_blocking(move || s.pan.stored_vector(&id2, &ix))
             .await
-            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
             .map_err(map_err)?
             .ok_or_else(|| {
-                ApiError(
+                ApiError::new(
                     StatusCode::NOT_FOUND,
                     format!(
                         "{} has no vector in index {index} yet",
@@ -1719,7 +1824,7 @@ async fn search(
         Ok(out)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     Ok(Json(SearchResponse { hits }))
 }
@@ -1745,7 +1850,7 @@ async fn similar_faces(
     let k: usize = match q.get("k") {
         None => 10,
         Some(v) => v.parse().map_err(|_| {
-            ApiError(StatusCode::BAD_REQUEST, format!("k must be a number, not {v:?}"))
+            ApiError::new(StatusCode::BAD_REQUEST, format!("k must be a number, not {v:?}"))
         })?,
     };
     let Some(index) = q
@@ -1753,7 +1858,7 @@ async fn similar_faces(
         .cloned()
         .or_else(|| default_face_index(&d))
     else {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "no face stage is configured and no index was named".into(),
         ));
@@ -1761,8 +1866,8 @@ async fn similar_faces(
     // The store: named, or the one whose graph lists this face.
     let mut store = None;
     let candidates: Vec<Arc<super::StoreHandle>> = match q.get("store") {
-        Some(name) => vec![d.store_for(Some(name)).map_err(map_err)?],
-        None => d.stores.clone(),
+        Some(name) => vec![store_named(&d, Some(name), Need::Read)?],
+        None => d.stores.iter().filter(|s| d.may_read(s)).cloned().collect(),
     };
     let mut owner: Option<(String, String)> = None;
     for s in candidates {
@@ -1770,7 +1875,7 @@ async fn similar_faces(
         let fid = face_id.clone();
         if let Some(found) = tokio::task::spawn_blocking(move || s2.pan.image_of_face(&fid))
             .await
-            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
             .map_err(map_err)?
         {
             owner = Some(found);
@@ -1779,7 +1884,7 @@ async fn similar_faces(
         }
     }
     let (Some(store), Some((image_iri, face_iri))) = (store, owner) else {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             format!("no face {given} in any store"),
         ));
@@ -1805,10 +1910,10 @@ async fn similar_faces(
         Ok(Some(out))
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?
     .ok_or_else(|| {
-        ApiError(
+        ApiError::new(
             StatusCode::NOT_FOUND,
             format!("{given} has no vector in index {index}"),
         )
@@ -1869,7 +1974,7 @@ async fn store_embeddings(
     StoreKey(store_id): StoreKey,
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     let index = q
         .get("index")
         .cloned()
@@ -1877,7 +1982,7 @@ async fn store_embeddings(
     let since = q.get("since").cloned();
     let format = q.get("format").map(|f| f.as_str()).unwrap_or("ndjson").to_string();
     if !["ndjson", "f32", "f16"].contains(&format.as_str()) {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("format must be ndjson, f32 or f16, not {format}"),
         ));
@@ -1899,17 +2004,17 @@ async fn store_embeddings(
         }
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| {
         let m = e.to_string();
         if m.contains("RFC3339") {
-            ApiError(StatusCode::BAD_REQUEST, m)
+            ApiError::new(StatusCode::BAD_REQUEST, m)
         } else {
             map_err(e)
         }
     })?;
     let Some(rows) = rows else {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             format!("store {store_id} has no index {index} (no vectors yet)"),
         ));
@@ -2027,14 +2132,14 @@ async fn store_vectors(
     StoreKey(store_id): StoreKey,
     Json(body): Json<VectorsBody>,
 ) -> Result<Response, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     let index = body.index.clone().unwrap_or_else(|| default_index(&d, &store));
     let format = body.format.clone().unwrap_or_else(|| "f16".into());
     if !["ndjson", "f32", "f16"].contains(&format.as_str()) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, format!("format must be ndjson, f32 or f16, not {format}")));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("format must be ndjson, f32 or f16, not {format}")));
     }
     if body.ids.len() > VECTORS_MAX_IDS {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("{} ids asked for; at most {VECTORS_MAX_IDS} per call. For the whole index, GET /embeddings.", body.ids.len()),
         ));
@@ -2044,10 +2149,10 @@ async fn store_vectors(
     let ids = body.ids;
     let found = tokio::task::spawn_blocking(move || s.pan.vectors_for(&ix, &ids))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     let Some((rows, missing)) = found else {
-        return Err(ApiError(StatusCode::NOT_FOUND, format!("store {store_id} has no index {index} (no vectors yet)")));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, format!("store {store_id} has no index {index} (no vectors yet)")));
     };
     let dim = rows.dim;
     let mut out: Vec<u8> = Vec::with_capacity(rows.ids.len() * (dim * 4 + 16));
@@ -2062,7 +2167,7 @@ async fn store_vectors(
                 }
                 let iri = store.pan.subject_for(id).ok().flatten().map(|n| n.into_string()).unwrap_or_else(|| id.clone());
                 serde_json::to_writer(&mut out, &Row { id: media_iri_bracket(&store.pan, &iri), vector })
-                    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
                 out.push(b'\n');
             }
             "f32" => {
@@ -2163,7 +2268,7 @@ async fn store_score(
     StoreKey(store_id): StoreKey,
     Json(body): Json<ScoreBody>,
 ) -> Result<Json<crate::ScoreResult>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     let req = crate::ScoreRequest {
         indexes: body.indexes,
         bias: body.bias,
@@ -2178,13 +2283,13 @@ async fn store_score(
     let s = store.clone();
     let r = tokio::task::spawn_blocking(move || s.pan.score_store(&req))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| {
             let m = e.to_string();
             if m.starts_with("no such index") || m.contains("not found") {
-                ApiError(StatusCode::NOT_FOUND, m)
+                ApiError::new(StatusCode::NOT_FOUND, m)
             } else {
-                ApiError(StatusCode::BAD_REQUEST, m)
+                ApiError::new(StatusCode::BAD_REQUEST, m)
             }
         })?;
     Ok(Json(r))
@@ -2202,7 +2307,7 @@ async fn mediasets_in(
     kind: &crate::imageset::SetKind,
     store_id: Option<&str>,
 ) -> Result<Json<Vec<ImageSetResponse>>, ApiError> {
-    let store = d.store_for(store_id).map_err(map_err)?;
+    let store = store_named(&d, store_id, Need::Read)?;
     let sets = store.pan.mediaset_list(kind).map_err(map_err)?;
     Ok(Json(
         sets.into_iter()
@@ -2246,7 +2351,7 @@ async fn create_mediaset_in(
     store_id: Option<&str>,
     body: ImageSetCreateBody,
 ) -> Result<(StatusCode, Json<ImageSetResponse>), ApiError> {
-    let store = d.store_for(store_id).map_err(map_err)?;
+    let store = store_named(&d, store_id, Need::Write)?;
     let s2 = store.clone();
     let p = tokio::task::spawn_blocking(move || {
         let description = body.description.as_deref();
@@ -2268,7 +2373,7 @@ async fn create_mediaset_in(
         }
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     Ok((
         StatusCode::CREATED,
@@ -2284,12 +2389,12 @@ async fn rename_namespace(
     StoreKey(store_id): StoreKey,
     Json(body): Json<RenameNamespaceBody>,
 ) -> Result<Json<RenameNamespaceResponse>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Write)?;
     let s2 = store.clone();
     let (from, to) = (body.from.clone(), body.to.clone());
     let r = tokio::task::spawn_blocking(move || s2.pan.rename_namespace(&from, &to))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(RenameNamespaceResponse {
         store: store.entry.id.clone(),
@@ -2311,11 +2416,11 @@ async fn retype_dates(
     State(d): State<Shared>,
     StoreKey(store_id): StoreKey,
 ) -> Result<Json<RetypeDatesResponse>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Write)?;
     let s2 = store.clone();
     let r = tokio::task::spawn_blocking(move || s2.pan.retype_dates())
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(RetypeDatesResponse {
         store: store.entry.id.clone(),
@@ -2346,12 +2451,12 @@ async fn rebuild_index(
     AxPath(parts): AxPath<HashMap<String, String>>,
 ) -> Result<Json<IndexRebuildResponse>, ApiError> {
     let name = parts.get("name").cloned().unwrap_or_default();
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Write)?;
     let s2 = store.clone();
     let n2 = name.clone();
     let r = tokio::task::spawn_blocking(move || s2.pan.rebuild_index(&n2))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(IndexRebuildResponse {
         store: store.entry.id.clone(),
@@ -2364,18 +2469,24 @@ async fn rebuild_index(
     }))
 }
 
-fn locate_imageset(d: &Daemon, given: &str) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
-    locate_mediaset(d, &crate::imageset::IMAGESET, given)
+fn locate_imageset(d: &Daemon, given: &str, need: Need) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
+    locate_mediaset(d, &crate::imageset::IMAGESET, given, need)
 }
 
-fn locate_mediaset(d: &Daemon, kind: &crate::imageset::SetKind, given: &str) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
+fn locate_mediaset(
+    d: &Daemon,
+    kind: &crate::imageset::SetKind,
+    given: &str,
+    need: Need,
+) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
     let id = bare_id(given);
     let store = d.locate_mediaset(kind, &id).map_err(map_err)?.ok_or_else(|| {
-        ApiError(
+        ApiError::new(
             StatusCode::NOT_FOUND,
             format!("{} not found: {given}", kind.noun),
         )
     })?;
+    gate(d, &store, need)?;
     Ok((store, id))
 }
 
@@ -2395,7 +2506,7 @@ fn mediaset_response(
         .pan
         .mediaset_get(kind, id)
         .map_err(map_err)?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("{} not found: {id}", kind.noun)))?;
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("{} not found: {id}", kind.noun)))?;
     let media = store
         .pan
         .mediaset_members(kind, id)
@@ -2412,7 +2523,7 @@ async fn get_imageset(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<ImageSetResponse>, ApiError> {
-    let (store, id) = locate_imageset(&d, &given)?;
+    let (store, id) = locate_imageset(&d, &given, Need::Read)?;
     imageset_response(&store, &id).map(Json)
 }
 
@@ -2430,12 +2541,12 @@ async fn delete_mediaset(
     kind: &'static crate::imageset::SetKind,
     given: &str,
 ) -> Result<Json<ImageSetDeleted>, ApiError> {
-    let (store, id) = locate_mediaset(d, kind, given)?;
+    let (store, id) = locate_mediaset(d, kind, given, Need::Write)?;
     let s2 = store.clone();
     let sid = id.clone();
     let unlinked = tokio::task::spawn_blocking(move || s2.pan.mediaset_delete(kind, &sid))
         .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
     Ok(Json(ImageSetDeleted {
         id: format!("<pan/{}/{id}>", kind.class),
@@ -2482,12 +2593,12 @@ async fn mediaset_member(
     media: &str,
     add: bool,
 ) -> Result<Json<ImageSetResponse>, ApiError> {
-    let (store, set_id) = locate_mediaset(d, kind, given)?;
+    let (store, set_id) = locate_mediaset(d, kind, given, Need::Write)?;
     let media_id = bare_id(media);
     // The image must be in the SAME store as the set: a set never reaches
     // across stores.
     if store.pan.subject_for(&media_id).map_err(map_err)?.is_none() {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             format!("id not found in store {}: {media}", store.entry.id),
         ));
@@ -2502,7 +2613,7 @@ async fn mediaset_member(
         }
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     mediaset_response(&store, kind, &set_id).map(Json)
 }
@@ -2518,7 +2629,7 @@ async fn get_store_imageset(
     StoreKey(store_id): StoreKey,
     AxPath(path): AxPath<(String, String, String)>,
 ) -> Result<Json<ImageSetResponse>, ApiError> {
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Read)?;
     imageset_response(&store, &bare_id(&path.2)).map(Json)
 }
 
@@ -2534,12 +2645,12 @@ async fn store_imageset_add(
     Json(body): Json<ImageSetMembersBody>,
 ) -> Result<Json<ImageSetAdded>, ApiError> {
     if body.media.len() > SET_ADD_MAX {
-        return Err(ApiError(
+        return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             format!("{} images in one call; send at most {SET_ADD_MAX} and call again for the rest", body.media.len()),
         ));
     }
-    let store = d.store_for(Some(&store_id)).map_err(map_err)?;
+    let store = store_named(&d, Some(&store_id), Need::Write)?;
     let set_id = bare_id(&path.2);
     let s2 = store.clone();
     let sid = set_id.clone();
@@ -2547,7 +2658,7 @@ async fn store_imageset_add(
         s2.pan.mediaset_add_many(&crate::imageset::IMAGESET, &sid, &body.media)
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     Ok(Json(ImageSetAdded {
         id: format!("<pan/ImageSet/{set_id}>"),
@@ -2602,7 +2713,7 @@ async fn get_videoset(
     State(d): State<Shared>,
     AxPath(given): AxPath<String>,
 ) -> Result<Json<ImageSetResponse>, ApiError> {
-    let (store, id) = locate_mediaset(&d, &crate::imageset::VIDEOSET, &given)?;
+    let (store, id) = locate_mediaset(&d, &crate::imageset::VIDEOSET, &given, Need::Read)?;
     mediaset_response(&store, &crate::imageset::VIDEOSET, &id).map(Json)
 }
 
@@ -2643,7 +2754,7 @@ async fn set_mediaset(
     given: &str,
     body: ImageSetSetBody,
 ) -> Result<Json<ImageSetResponse>, ApiError> {
-    let (store, id) = locate_mediaset(d, kind, given)?;
+    let (store, id) = locate_mediaset(d, kind, given, Need::Write)?;
     let (s2, id2) = (store.clone(), id.clone());
     tokio::task::spawn_blocking(move || {
         s2.pan
@@ -2656,7 +2767,7 @@ async fn set_mediaset(
             )
     })
     .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
     mediaset_response(&store, kind, &id).map(Json)
 }

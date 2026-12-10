@@ -56,8 +56,8 @@ pub struct IdentityYml {
     /// Which system says who a caller is. `subtexture` is the one built.
     pub provider: String,
     /// `subtexture`: the public keys of the agents on this machine, a JWKS
-    /// file (RFC 7517). Absent = `~/.lex/identity/jwks.json`, where git-lex
-    /// keeps it.
+    /// file (RFC 7517). Absent = `jwks.json` in the machine's identity
+    /// folder, which every tool of the stack shares.
     #[serde(default)]
     pub keys: Option<PathBuf>,
 }
@@ -90,8 +90,8 @@ impl Identity {
                 let keys = match &yml.keys {
                     Some(p) => p.clone(),
                     None => home
-                        .map(|h| h.join(".lex/identity/jwks.json"))
-                        .ok_or_else(|| anyhow!("identity: no home directory to find ~/.lex/identity/jwks.json in; give `keys:` a path"))?,
+                        .map(|h| tessera::SubtexturePaths::for_home(h).jwks_file())
+                        .ok_or_else(|| anyhow!("identity: no home directory to find the identity folder in; give `keys:` a path"))?,
                 };
                 Ok(Self::subtexture(keys))
             }
@@ -114,6 +114,15 @@ impl Identity {
         match self {
             Identity::Off => "off",
             Identity::Subtexture { .. } => "subtexture",
+        }
+    }
+
+    /// The machine's owner, when the identity folder names one. The owner
+    /// may read and write every store.
+    pub fn machine_owner(&self) -> Option<tessera::Owner> {
+        match self {
+            Identity::Off => None,
+            Identity::Subtexture { check, .. } => check.owner().ok().flatten(),
         }
     }
 
@@ -413,7 +422,7 @@ mod tests {
         assert!(matches!(Identity::from_config(None, None).unwrap(), Identity::Off));
         let yml = IdentityYml { provider: "subtexture".into(), keys: None };
         match Identity::from_config(Some(&yml), Some(Path::new("/home/x"))).unwrap() {
-            Identity::Subtexture { keys, .. } => assert_eq!(keys, Path::new("/home/x/.lex/identity/jwks.json")),
+            Identity::Subtexture { keys, .. } => assert_eq!(keys, Path::new("/home/x/.config/subtexture/identity/jwks.json")),
             other => panic!("{other:?}"),
         }
         let yml = IdentityYml { provider: "okta".into(), keys: None };

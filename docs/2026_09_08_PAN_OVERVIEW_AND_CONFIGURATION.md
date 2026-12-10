@@ -894,7 +894,7 @@ To have `pand` learn who each caller is, name an identity provider:
 ```yaml
 identity:
   provider: subtexture
-  # keys: ~/.lex/identity/jwks.json   # the default; where git-lex keeps it
+  # keys: ~/.config/subtexture/identity/jwks.json   # the default
 ```
 
 `subtexture` is the one provider built. Any other name stops `pand` at
@@ -931,9 +931,60 @@ gives both:
 and is absent when someone calls with their own token. A delete records both
 in the trash note (`trashed_by`, `trashed_through`).
 
-Knowing the caller changes nothing else. `pand` refuses nobody for who they
-are, does not read the scope a grant lists, and records no author on
-anything except the trash note.
+## Who may do what
+
+`pand` runs in one of two modes. The mode is `auth_mode` in
+`~/.config/subtexture/config.toml`, shared by every Subtexture daemon, or the
+`SUBTEXTURE_AUTH_MODE` environment variable. With neither, the mode is
+`permissive`: Pan installed alone is open on its own machine. `pand` reads
+the setting again every few seconds, so a change needs no restart.
+`GET /pan/health` reports the mode in force as `authMode`.
+
+| | `permissive` (the default) | `enforced` |
+|---|---|---|
+| a caller with no token | reads and writes any store | `401` on every store route |
+| a token that fails its check | `401` | `401` |
+| reading a store | anyone | the store's owner, the machine's owner, and whoever the store is shared with |
+| writing to a soul's store with a token | the store's owner or the machine's owner; anyone else `403` | the same |
+| writing to a store outside any soul's repo | anyone | the machine's owner |
+| a service's token | must carry `pan:read` to read, `pan:write` to write | the same |
+
+`/pan/health`, `/pan/whoami` and `/pan/stores` are always answered.
+
+A store's **owner** is the soul whose repo the store is in. The **machine's
+owner** is the identity in `owner.json` in the identity folder. A store is
+**shared** when its repo's `.lex/repo.yml` says `visibility: shared`, and it
+is then read by the souls and squads its graph's description names with
+`pan:readableBy`. `visibility: public` lets anyone read, token or not.
+`visibility: private`, the default, is the owner alone.
+
+A route that names a media id or a set id with no store, such as
+`GET /pan/media/{id}`, is checked against the store that holds the id.
+`GET /pan/faces/{id}/similar` with no store named looks only in the stores
+the caller may read.
+
+### What `/pan/stores` says about each store
+
+```json
+{ "org": "mysquad", "store": "alice",
+  "base": "https://repolex.ai/mysquad/alice/",
+  "folder": "/home/me/agents/mysquad/alice",
+  "as_of": {},
+  "root": "/home/me/agents/mysquad/alice/.pan",
+  "is_default": true,
+  "indexes": { "qwen3-vl-embedding-2b": { "dim": 2048, "count": 1200 } },
+  "graphs": [ { "graph": "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan",
+                "kind": "media",
+                "owner": "https://repolex.ai/mysquad/alice/soul/Soul/alice",
+                "visibility": "private" } ] }
+```
+
+`base` is what every data address in the store starts with. `folder` is the
+soul's repo, or a bare store's own folder. `root` is the older name for where
+the store's own files are; it will be removed, so read `folder`. Both are
+left out for a caller who may not read the store. `graphs` lists the store's
+one named graph with its owner, its visibility and, when shared, `readableBy`:
+a router reads the access rules from here and needs no query to learn them.
 
 ## Maintenance
 
