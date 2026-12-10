@@ -423,49 +423,68 @@ fn term_str(t: &Term) -> String {
     }
 }
 
-/// One vector index: usearch HNSW + the id↔key bijection sidecar
-/// (`keymap.json`). Lives at `<hnsw_root>/<name>/`; dim is
-/// fixed by the first insert and, for an existing index, by the file.
+/// One vector index, at `<hnsw_root>/<name>/`: a usearch HNSW file, the
+/// id↔key map beside it (`keymap.json`), and the journal of what changed
+/// since the file was written ([`INDEX_JOURNAL`]).
+///
+/// The file is never read into memory. It is mapped (`Index::view`), so its
+/// pages are the operating system's to keep or drop like any file's, and an
+/// index of gigabytes costs memory only for the parts being searched. A
+/// mapped index cannot change, so what is added goes into a small index in
+/// memory beside it (`added_since`), and what is taken out of the file is
+/// only forgotten (`dead`): its key leaves the map, so no search or read
+/// ever returns it. Now and then the three are folded into a new file
+/// ([`VectorIndex::save`]) and the new file is mapped in place of the old.
+///
+/// Keys are unique across the file and the index beside it, so a key says
+/// which of the two holds it. The dimension is fixed by the first vector
+/// and, for an existing index, by the file.
 struct VectorIndex {
     dim: usize,
-    index: Index,
+    /// The index file, mapped; none before the first write of one, and none
+    /// for an index being rebuilt, whose old file is not part of it.
+    on_disk: Option<Index>,
+    /// Everything added since the file was written, in memory.
+    added_since: Index,
+    /// Keys in the file whose vectors were taken out since it was written.
+    dead: HashSet<u64>,
     id_to_key: HashMap<String, u64>,
     key_to_id: HashMap<u64, String>,
     next_key: u64,
     path: PathBuf,
     dirty: bool,
-    /// When this copy of the index was loaded into memory, in milliseconds
-    /// since the epoch, and every key added since, with when (in key order,
-    /// so in time order). It answers "what was added since" without reading
-    /// the graph. It is not saved: after a restart, a question about a time
-    /// before `loaded_ms` is answered from the graph instead.
+    /// When this copy of the index was opened, in milliseconds since the
+    /// epoch, and every key added since, with when (in key order, so in time
+    /// order). It answers "what was added since" without reading the graph.
+    /// It is not saved: after a restart, a question about a time before
+    /// `loaded_ms` is answered from the graph instead.
     loaded_ms: i64,
     added: Vec<(i64, u64)>,
-    /// Vectors added since the index file was last written, counted, and
-    /// when that write was. They are in the journal beside the file.
+    /// Changes (additions and removals) since the index file was last
+    /// written. They are in the journal beside the file.
     unsaved: usize,
-    saved_at: std::time::Instant,
-    /// Something was taken out since the last write. The journal records
-    /// only additions, so a removal is kept by writing the file soon.
-    removed: bool,
     /// The journal has records the disk has not been told to keep yet.
     journal_unsynced: bool,
 }
 
-/// The file beside an index that lists what was added since the index file
-/// was last written: one record per vector, the id and the floats.
+/// The file beside an index that lists what changed since the index file
+/// was last written, one record per change: a vector added under an id, or
+/// an id taken out.
 ///
 /// Writing the whole index file for every few new vectors costs its full
 /// size each time, and an index of a large store is gigabytes. With the
-/// journal a new vector costs one short append; the index file is written
-/// only now and then ([`VectorIndex::save_is_due`]), and whatever was added
-/// in between is read back from the journal at the next start.
+/// journal a change costs one short append; the index file is written only
+/// now and then ([`VectorIndex::save_is_due`]), and the changes in between
+/// are read back from the journal at the next start.
 const INDEX_JOURNAL: &str = "added.journal";
 
-/// The index file is written once this many vectors are in the journal,
-const SAVE_AFTER_ADDS: usize = 4096;
-/// or once the oldest of them has waited this long.
-const SAVE_AFTER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// In a journal record, the length that marks a removal rather than a vector.
+const JOURNAL_REMOVED: u32 = u32::MAX;
+
+/// The index file is written again once this many changes wait in the
+/// journal. Until then they cost memory (the index of additions) and time
+/// at the next start (reading them back), both small at this size.
+const SAVE_AFTER_CHANGES: usize = 8192;
 
 /// A shared handle on one index. Each index has its own lock, so work on
 /// one index (a search, an insert, a save of its whole file) never waits on
@@ -473,32 +492,78 @@ const SAVE_AFTER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 /// lock is taken; never the map while holding an index, never two indexes.
 type IndexHandle = Arc<Mutex<VectorIndex>>;
 
+/// The settings every index is made with; only the dimension and how the
+/// numbers are stored vary.
+fn index_options(dim: usize, quantization: ScalarKind) -> IndexOptions {
+    IndexOptions {
+        dimensions: dim,
+        metric: MetricKind::Cos,
+        quantization,
+        connectivity: 16,
+        expansion_add: 128,
+        expansion_search: 64,
+        multi: false,
+    }
+}
+
+/// How a new index file stores its numbers. Vectors of length one (the
+/// image and face embeddings) lose nothing a cosine search can see in
+/// 16-bit floats, and take half the room. Any other vector (raw features
+/// whose size carries meaning) is kept in 32-bit floats.
+fn quantization_for(lengths_are_one: bool) -> ScalarKind {
+    if lengths_are_one {
+        ScalarKind::F16
+    } else {
+        ScalarKind::F32
+    }
+}
+
 impl VectorIndex {
-    /// Take `id` out of this index, if it is there.
+    /// Take `id` out of this index, if it is there, and note it in the
+    /// journal so it stays out across a restart.
     fn remove_id(&mut self, id: &str) {
-        if let Some(key) = self.id_to_key.remove(id) {
-            self.key_to_id.remove(&key);
-            self.index.remove(key).ok();
-            self.dirty = true;
-            self.removed = true;
+        if self.forget(id) {
+            if let Err(e) = self.journal_append(id, None) {
+                // Without its record the removal is kept only by the next
+                // write of the index file, so that write is made due at once.
+                tracing::warn!(error = %format!("{e:#}"), "could not write the index journal; the index file will be written instead");
+                self.unsaved = SAVE_AFTER_CHANGES;
+            }
+            self.unsaved += 1;
         }
+    }
+
+    /// Take `id` out, in memory only. True when it was there.
+    fn forget(&mut self, id: &str) -> bool {
+        let Some(key) = self.id_to_key.remove(id) else {
+            return false;
+        };
+        self.key_to_id.remove(&key);
+        if self.added_since.contains(key) {
+            self.added_since.remove(key).ok();
+        } else {
+            self.dead.insert(key);
+        }
+        self.dirty = true;
+        true
     }
 
     /// Put one vector in under `id`, in memory only. The vector goes into
     /// the index before the id is recorded, so an id is never listed as
     /// present without its vector.
     fn add_in_memory(&mut self, id: &str, vec: &[f32], index_name: &str) -> Result<()> {
-        // A key the index already holds under no id is left by a save that
+        // A key the file already holds under no id is left by a save that
         // was cut off between its two files; step past it.
-        while self.index.contains(self.next_key) {
+        while self.on_disk.as_ref().is_some_and(|f| f.contains(self.next_key)) || self.added_since.contains(self.next_key)
+        {
             self.next_key += 1;
         }
         let key = self.next_key;
-        let needed = self.id_to_key.len() + 1;
-        if self.index.capacity() < needed {
-            self.index.reserve(needed.max(1024))?;
+        let needed = self.added_since.size() + 1;
+        if self.added_since.capacity() < needed {
+            self.added_since.reserve((needed * 2).max(1024))?;
         }
-        self.index
+        self.added_since
             .add(key, vec)
             .map_err(|e| anyhow!("usearch add (id {id}, index {index_name}): {e}"))?;
         self.next_key += 1;
@@ -513,14 +578,44 @@ impl VectorIndex {
     /// kept across a restart without the index file being written.
     fn add(&mut self, id: &str, vec: &[f32], index_name: &str) -> Result<()> {
         self.add_in_memory(id, vec, index_name)?;
-        if let Err(e) = self.journal_append(id, vec) {
-            // Without its journal record the vector is kept only by the next
-            // write of the index file, so that write is made due at once.
+        if let Err(e) = self.journal_append(id, Some(vec)) {
             tracing::warn!(index = index_name, error = %format!("{e:#}"), "could not write the index journal; the index file will be written instead");
-            self.unsaved = SAVE_AFTER_ADDS;
+            self.unsaved = SAVE_AFTER_CHANGES;
         }
         self.unsaved += 1;
         Ok(())
+    }
+
+    /// The vector under `key` into `buf`. False when no vector is there.
+    fn get(&self, key: u64, buf: &mut [f32]) -> Result<bool> {
+        let found = if self.added_since.contains(key) {
+            self.added_since.get(key, buf)?
+        } else {
+            match &self.on_disk {
+                Some(file) if !self.dead.contains(&key) => file.get(key, buf)?,
+                _ => 0,
+            }
+        };
+        Ok(found > 0)
+    }
+
+    /// The `k` keys nearest `like` among those `keep` accepts, nearest
+    /// first, with their cosine distances, searching with `ef` candidates.
+    /// Keys taken out are never returned.
+    fn nearest(&self, like: &[f32], k: usize, ef: usize, keep: impl Fn(u64) -> bool) -> Result<Vec<(u64, f32)>> {
+        let live = |key: u64| self.key_to_id.contains_key(&key) && keep(key);
+        let mut found: Vec<(u64, f32)> = Vec::new();
+        for index in self.on_disk.iter().chain(std::iter::once(&self.added_since)) {
+            if index.size() == 0 {
+                continue;
+            }
+            index.change_expansion_search(ef);
+            let m = index.filtered_search(like, k, live)?;
+            found.extend(m.keys.iter().copied().zip(m.distances.iter().copied()));
+        }
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        found.truncate(k);
+        Ok(found)
     }
 
     fn journal_path(&self) -> PathBuf {
@@ -528,14 +623,17 @@ impl VectorIndex {
     }
 
     /// One journal record: the id's length and bytes, then the vector's
-    /// length and its floats, all little-endian, written in one piece.
-    fn journal_append(&mut self, id: &str, vec: &[f32]) -> Result<()> {
+    /// length and its floats (or [`JOURNAL_REMOVED`] and nothing for a
+    /// removal), all little-endian, written in one piece.
+    fn journal_append(&mut self, id: &str, vec: Option<&[f32]>) -> Result<()> {
         use std::io::Write;
-        let mut record = Vec::with_capacity(8 + id.len() + vec.len() * 4);
+        let floats = vec.unwrap_or_default();
+        let mut record = Vec::with_capacity(8 + id.len() + floats.len() * 4);
         record.extend_from_slice(&(id.len() as u32).to_le_bytes());
         record.extend_from_slice(id.as_bytes());
-        record.extend_from_slice(&(vec.len() as u32).to_le_bytes());
-        for x in vec {
+        let len = vec.map_or(JOURNAL_REMOVED, |v| v.len() as u32);
+        record.extend_from_slice(&len.to_le_bytes());
+        for x in floats {
             record.extend_from_slice(&x.to_le_bytes());
         }
         let path = self.journal_path();
@@ -562,25 +660,31 @@ impl VectorIndex {
         }
     }
 
-    /// Add back what the journal lists and the index file does not hold.
-    /// A record cut short at the end of the file, by a pand killed while
-    /// writing it, is where the reading stops.
+    /// Make again, in order, the changes the journal lists. A record cut
+    /// short at the end of the file, by a pand killed while writing it, is
+    /// where the reading stops.
     fn journal_replay(&mut self, index_name: &str) -> Result<usize> {
         let Ok(bytes) = fs::read(self.journal_path()) else {
             return Ok(0);
         };
         let mut at = 0usize;
-        let mut added = 0usize;
-        let u32_at = |at: usize| -> Option<usize> {
-            Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
-        };
+        let mut changes = 0usize;
+        let u32_at = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
         loop {
-            let Some(id_len) = u32_at(at) else { break };
+            let Some(id_len) = u32_at(at).map(|n| n as usize) else { break };
             let Some(id) = bytes.get(at + 4..at + 4 + id_len).and_then(|b| std::str::from_utf8(b).ok()) else {
                 break;
             };
-            let Some(dim) = u32_at(at + 4 + id_len) else { break };
+            let Some(len) = u32_at(at + 4 + id_len) else { break };
             let start = at + 8 + id_len;
+            if len == JOURNAL_REMOVED {
+                at = start;
+                if self.forget(id) {
+                    changes += 1;
+                }
+                continue;
+            }
+            let dim = len as usize;
             let Some(raw) = bytes.get(start..start + dim * 4) else { break };
             at = start + dim * 4;
             if dim != self.dim || self.id_to_key.contains_key(id) {
@@ -591,41 +695,33 @@ impl VectorIndex {
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
             self.add_in_memory(id, &vec, index_name)?;
-            added += 1;
+            changes += 1;
         }
-        self.unsaved = added;
-        Ok(added)
+        self.unsaved = changes;
+        Ok(changes)
     }
 
-    /// Whether the index file should be written now: something was removed,
-    /// or enough has been added, or what was added has waited long enough.
+    /// Whether the index file should be written now: enough changes wait
+    /// in the journal.
     fn save_is_due(&self) -> bool {
-        self.dirty
-            && (self.removed || self.unsaved >= SAVE_AFTER_ADDS || self.saved_at.elapsed() >= SAVE_AFTER)
+        self.dirty && self.unsaved >= SAVE_AFTER_CHANGES
     }
 
     /// A new, empty index for `name`, nothing read from disk. [`create`]
-    /// loads the files beside it; [`Pan::rebuild_index`] fills one from the
+    /// opens the files beside it; [`Pan::rebuild_index`] fills one from the
     /// graph and saves it over whatever is there.
     fn empty(hnsw_root: &Path, name: &str, dim: usize) -> Result<Self> {
         validate_index_name(name)?;
         let dir = hnsw_root.join(name);
         fs::create_dir_all(&dir).context("create hnsw index dir")?;
         let path = dir.join("index.usearch");
-        let opts = IndexOptions {
-            dimensions: dim,
-            metric: MetricKind::Cos,
-            quantization: ScalarKind::F32,
-            connectivity: 16,
-            expansion_add: 128,
-            expansion_search: 64,
-            multi: false,
-        };
-        let index = Index::new(&opts)?;
-        index.reserve(1024)?;
+        let added_since = Index::new(&index_options(dim, ScalarKind::F32))?;
+        added_since.reserve(1024)?;
         Ok(Self {
             dim,
-            index,
+            on_disk: None,
+            added_since,
+            dead: HashSet::new(),
             id_to_key: HashMap::new(),
             key_to_id: HashMap::new(),
             next_key: 0,
@@ -634,10 +730,19 @@ impl VectorIndex {
             loaded_ms: chrono::Utc::now().timestamp_millis(),
             added: Vec::new(),
             unsaved: 0,
-            saved_at: std::time::Instant::now(),
-            removed: false,
             journal_unsynced: false,
         })
+    }
+
+    /// Map the index file at `path`, which holds `dim`-long vectors stored
+    /// as `quantization`.
+    fn map_file(path: &Path, dim: usize, quantization: ScalarKind) -> Result<Index> {
+        let path_text = path.to_str().ok_or_else(|| {
+            anyhow!("vector index path {} is not valid UTF-8; the index library needs a UTF-8 path", path.display())
+        })?;
+        let file = Index::new(&index_options(dim, quantization))?;
+        file.view(path_text).map_err(|e| anyhow!("{e}"))?;
+        Ok(file)
     }
 
     fn create(hnsw_root: &Path, name: &str, dim: usize) -> Result<Self> {
@@ -648,24 +753,24 @@ impl VectorIndex {
             let _ = fs::remove_file(vi.path.with_file_name(leftover));
         }
         if vi.path.exists() {
-            let path_text = vi.path.to_str().ok_or_else(|| {
-                anyhow!(
-                    "vector index path {} is not valid UTF-8; the index library needs a UTF-8 path",
-                    vi.path.display()
-                )
-            })?;
-            vi.index.load(path_text).map_err(|e| {
+            let damaged = |e: &dyn std::fmt::Display| {
                 anyhow!(
                     "the vector index file {} cannot be read ({e}). The file is damaged, most \
                      likely cut short when the process writing it was killed. Build it again \
                      from the vectors on disk: POST /stores/<store>/indexes/{name}/rebuild",
                     vi.path.display()
                 )
-            })?;
-            let loaded = vi.index.dimensions();
-            if loaded != 0 {
-                vi.dim = loaded;
+            };
+            let path_text = vi.path.to_string_lossy().into_owned();
+            let head = Index::metadata(&path_text).map_err(|e| damaged(&e))?;
+            let file_dim = head.dimensions as usize;
+            let file = Self::map_file(&vi.path, file_dim, head.quantization).map_err(|e| damaged(&e))?;
+            if file_dim != 0 && file_dim != vi.dim {
+                vi.dim = file_dim;
+                vi.added_since = Index::new(&index_options(file_dim, ScalarKind::F32))?;
+                vi.added_since.reserve(1024)?;
             }
+            vi.on_disk = Some(file);
             let map_path = vi.path.with_file_name("keymap.json");
             if map_path.exists() {
                 let raw = fs::read_to_string(&map_path)?;
@@ -679,24 +784,53 @@ impl VectorIndex {
         }
         let replayed = vi.journal_replay(name)?;
         if replayed > 0 {
-            tracing::info!(index = name, vectors = replayed, "added back from the index journal");
+            tracing::info!(index = name, changes = replayed, "made again from the index journal");
         }
         Ok(vi)
     }
 
-    /// Write the index and its key map so that a kill at any moment leaves
-    /// the pair on disk whole: each goes to `.<name>.partial` beside its
-    /// target, then one rename puts it in place. Written in place, a
-    /// SIGTERM during a save would cut the index short, and every write to it
-    /// would fail from then on. The index goes first and the key map second: a crash
-    /// between the two leaves a vector under a key the map does not name,
-    /// which search skips and a rebuild drops. The other order would leave an
-    /// id the map names but the index lacks, and that node would never be
+    /// Fold what was added and taken out into a new index file, and map it
+    /// in place of the old one.
+    ///
+    /// The old file is read whole into memory for the length of the fold,
+    /// the only time it is. The new one is written so that a kill at any
+    /// moment leaves the pair on disk whole: each file goes to
+    /// `.<name>.partial` beside its target, then one rename puts it in
+    /// place. The index goes first and the key map second: a crash between
+    /// the two leaves a vector under a key the map does not name, which
+    /// search skips and a rebuild drops. The other order would leave an id
+    /// the map names but the index lacks, and that node would never be
     /// added again.
     ///
     /// The journal is emptied last, once both files are in place: until
     /// then it still lists everything they might lack.
     fn save(&mut self) -> Result<()> {
+        let mut new_keys: Vec<u64> = self.key_to_id.keys().copied().filter(|k| self.added_since.contains(*k)).collect();
+        new_keys.sort_unstable();
+        let mut vectors = vec![0f32; new_keys.len() * self.dim];
+        for (key, slot) in new_keys.iter().zip(vectors.chunks_exact_mut(self.dim.max(1))) {
+            self.added_since.get(*key, slot)?;
+        }
+        let quantization = match &self.on_disk {
+            Some(file) => file.scalar_kind(),
+            None => quantization_for(
+                !new_keys.is_empty()
+                    && vectors.chunks_exact(self.dim.max(1)).all(|v| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 1e-3),
+            ),
+        };
+        let folded = Index::new(&index_options(self.dim, quantization))?;
+        if self.on_disk.is_some() {
+            folded
+                .load(&self.path.to_string_lossy())
+                .map_err(|e| anyhow!("read {} to fold the new vectors in: {e}", self.path.display()))?;
+        }
+        for key in &self.dead {
+            folded.remove(*key).ok();
+        }
+        folded.reserve(folded.size() + new_keys.len())?;
+        for (key, vec) in new_keys.iter().zip(vectors.chunks_exact(self.dim.max(1))) {
+            folded.add(*key, vec).map_err(|e| anyhow!("usearch add (key {key}) while writing {}: {e}", self.path.display()))?;
+        }
         let tmp = self.path.with_file_name(".index.usearch.partial");
         let tmp_text = tmp.to_str().ok_or_else(|| {
             anyhow!(
@@ -704,26 +838,25 @@ impl VectorIndex {
                 tmp.display()
             )
         })?;
-        self.index
-            .save(tmp_text)
-            .map_err(|e| anyhow!("write {}: {e}", tmp.display()))?;
+        folded.save(tmp_text).map_err(|e| anyhow!("write {}: {e}", tmp.display()))?;
+        drop(folded);
         if let Err(e) = fs::rename(&tmp, &self.path) {
             let _ = fs::remove_file(&tmp);
-            return Err(e)
-                .with_context(|| format!("rename {} → {}", tmp.display(), self.path.display()));
+            return Err(e).with_context(|| format!("rename {} → {}", tmp.display(), self.path.display()));
         }
-        write_atomic(
-            &self.path.with_file_name("keymap.json"),
-            serde_json::to_string(&self.id_to_key)?.as_bytes(),
-        )?;
+        write_atomic(&self.path.with_file_name("keymap.json"), serde_json::to_string(&self.id_to_key)?.as_bytes())?;
         let journal = self.journal_path();
         if journal.exists() {
             fs::File::create(&journal).with_context(|| format!("empty {}", journal.display()))?;
         }
+        // The new file is in place: map it, and start the index of
+        // additions over.
+        self.on_disk = Some(Self::map_file(&self.path, self.dim, quantization)?);
+        self.added_since = Index::new(&index_options(self.dim, ScalarKind::F32))?;
+        self.added_since.reserve(1024)?;
+        self.dead.clear();
         self.unsaved = 0;
-        self.removed = false;
         self.journal_unsynced = false;
-        self.saved_at = std::time::Instant::now();
         Ok(())
     }
 }
@@ -3838,7 +3971,7 @@ impl Pan {
                 Some(vi) => vi,
                 None => {
                     let vi = VectorIndex::empty(&self.layout.hnsw_root, index_name, vec.len())?;
-                    vi.index.reserve(rows.len().max(1024))?;
+                    vi.added_since.reserve(rows.len().max(1024))?;
                     fresh.insert(vi)
                 }
             };
@@ -3858,7 +3991,7 @@ impl Pan {
             vi.id_to_key.insert(id.clone(), key);
             vi.key_to_id.insert(key, id.clone());
             vi.added.push((chrono::Utc::now().timestamp_millis(), key));
-            vi.index
+            vi.added_since
                 .add(key, &vec)
                 .map_err(|e| anyhow!("usearch add (id {id}, index {index_name}): {e}"))?;
         }
@@ -4002,19 +4135,12 @@ impl Pan {
             let total = vi.id_to_key.len() as f32;
             let selectivity = (candidate_keys.len() as f32 / total).max(0.001);
             let ef = ((k as f32 / selectivity).clamp(64.0, 4096.0)) as usize;
-            vi.index.change_expansion_search(ef);
-            vi.index
-                .filtered_search(like, k, |key| candidate_keys.contains(&key))?
+            vi.nearest(like, k, ef, |key| candidate_keys.contains(&key))?
         } else {
-            vi.index
-                .change_expansion_search((k.max(1) * 2).clamp(64, 4096));
-            match excluded {
-                Some(x) => vi.index.filtered_search(like, k, |key| key != x)?,
-                None => vi.index.search(like, k)?,
-            }
+            vi.nearest(like, k, (k.max(1) * 2).clamp(64, 4096), |key| Some(key) != excluded)?
         };
-        let mut hits = Vec::with_capacity(matches.keys.len());
-        for (key, distance) in matches.keys.iter().zip(matches.distances.iter()) {
+        let mut hits = Vec::with_capacity(matches.len());
+        for (key, distance) in &matches {
             if let Some(id) = vi.key_to_id.get(key) {
                 hits.push(SearchHit {
                     id: id.clone(),
@@ -4025,9 +4151,10 @@ impl Pan {
         Ok(hits)
     }
 
-    /// The stored vector of one image in one index, read from the index in
-    /// memory (the `.npy` beside the embedding record holds the same numbers
-    /// on disk). None when there is no such index, or the image has no
+    /// The stored vector of one image in one index, read from the index.
+    /// An index of vectors of length one keeps them in 16-bit floats, so
+    /// they come back to about three significant figures; the `.npy` beside
+    /// the embedding record holds them whole. None when there is no such index, or the image has no
     /// vector in it yet.
     pub fn stored_vector(&self, id: &str, index_name: &str) -> Result<Option<Vec<f32>>> {
         validate_index_name(index_name)?;
@@ -4040,10 +4167,9 @@ impl Pan {
         };
         let mut buf = vec![0f32; vi.dim];
         let found = vi
-            .index
             .get(key, &mut buf)
             .map_err(|e| anyhow!("read the vector of {id} from index {index_name}: {e}"))?;
-        if found == 0 {
+        if !found {
             return Ok(None);
         }
         Ok(Some(buf))
@@ -4067,10 +4193,9 @@ impl Pan {
         let mut buf = vec![0f32; dim];
         for (key, id) in keys {
             let found = vi
-                .index
                 .get(key, &mut buf)
                 .map_err(|e| anyhow!("read the vector of {id} from index {index_name}: {e}"))?;
-            if found == 0 {
+            if !found {
                 continue;
             }
             ids.push(id.clone());
@@ -4125,10 +4250,9 @@ impl Pan {
             // A key added and then removed (a wipe, a redo) is gone.
             let Some(id) = vi.key_to_id.get(&key) else { continue };
             let found = vi
-                .index
                 .get(key, &mut buf)
                 .map_err(|e| anyhow!("read the vector of {id} from index {index_name}: {e}"))?;
-            if found == 0 {
+            if !found {
                 continue;
             }
             ids.push(id.clone());
@@ -4160,10 +4284,9 @@ impl Pan {
                 continue;
             };
             let found = vi
-                .index
                 .get(key, &mut buf)
                 .map_err(|e| anyhow!("read the vector of {id} from index {index_name}: {e}"))?;
-            if found == 0 {
+            if !found {
                 missing += 1;
                 continue;
             }
@@ -4304,7 +4427,7 @@ impl Pan {
                     for (row, id) in batch.iter().enumerate() {
                         let Some(key) = vi.id_to_key.get(id).copied() else { continue };
                         let slot = &mut data[row * dim..(row + 1) * dim];
-                        if vi.index.get(key, slot).map_err(|e| anyhow!("read the vector of {id} from index {}: {e}", ix.index))? > 0 {
+                        if vi.get(key, slot).map_err(|e| anyhow!("read the vector of {id} from index {}: {e}", ix.index))? {
                             have[row] = true;
                         }
                     }
@@ -5567,7 +5690,7 @@ mod journal_tests {
         }
         let vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
         assert_eq!(vi.id_to_key.len(), 3);
-        assert_eq!(vi.index.size(), 3);
+        assert_eq!(vi.added_since.size(), 3);
         assert!(vi.dirty, "what came from the journal is still to be saved");
     }
 
@@ -5585,7 +5708,8 @@ mod journal_tests {
         drop(vi);
         let vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
         assert_eq!(vi.id_to_key.len(), 3);
-        assert_eq!(vi.index.size(), 3);
+        assert_eq!(vi.on_disk.as_ref().unwrap().size(), 2, "two in the file");
+        assert_eq!(vi.added_since.size(), 1, "one from the journal");
         assert_eq!(vi.unsaved, 1);
     }
 
@@ -5604,16 +5728,76 @@ mod journal_tests {
         assert_eq!(vi.id_to_key.keys().collect::<Vec<_>>(), vec!["a"]);
     }
 
-    /// A removal is not in the journal, so it makes the file due.
+    /// A removal from the file is kept by the journal across a restart,
+    /// and a vector added again after it comes back under a new key.
     #[test]
-    fn a_removal_makes_the_save_due() {
+    fn a_removal_is_kept_by_the_journal() {
         let dir = tempfile::tempdir().unwrap();
         let mut vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
         vi.add("a", &unit(0), "ix").unwrap();
+        vi.add("b", &unit(1), "ix").unwrap();
         vi.save().unwrap();
-        vi.dirty = false;
         vi.remove_id("a");
-        assert!(vi.save_is_due());
+        assert!(!vi.save_is_due(), "one removal does not cost a write of the whole file");
+        vi.remove_id("b");
+        vi.add("b", &unit(2), "ix").unwrap();
+        drop(vi);
+        let vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
+        assert_eq!(vi.id_to_key.keys().collect::<Vec<_>>(), vec!["b"]);
+        let mut buf = vec![0f32; 8];
+        assert!(vi.get(vi.id_to_key["b"], &mut buf).unwrap());
+        assert_eq!(buf, unit(2), "the vector added last, not the one in the file");
+        let hits = vi.nearest(&unit(0), 5, 64, |_| true).unwrap();
+        assert_eq!(hits.len(), 1, "what was taken out is never found: {hits:?}");
+    }
+
+    /// Search finds vectors in the file and those added since, nearest
+    /// first; a fold puts them all in the file and changes no answer.
+    #[test]
+    fn search_spans_the_file_and_what_was_added_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
+        for i in 0..4 {
+            vi.add(&format!("old{i}"), &unit(i), "ix").unwrap();
+        }
+        vi.save().unwrap();
+        for i in 4..8 {
+            vi.add(&format!("new{i}"), &unit(i), "ix").unwrap();
+        }
+        let ids = |vi: &VectorIndex, like: &[f32]| -> Vec<String> {
+            vi.nearest(like, 1, 64, |_| true).unwrap().iter().map(|(k, _)| vi.key_to_id[k].clone()).collect()
+        };
+        assert_eq!(ids(&vi, &unit(2)), vec!["old2"]);
+        assert_eq!(ids(&vi, &unit(6)), vec!["new6"]);
+        vi.save().unwrap();
+        assert_eq!(vi.added_since.size(), 0);
+        assert_eq!(vi.on_disk.as_ref().unwrap().size(), 8);
+        assert_eq!(ids(&vi, &unit(6)), vec!["new6"]);
+    }
+
+    /// A new file of vectors of length one is written in 16-bit floats;
+    /// any other in 32-bit, and a file keeps its kind when written again.
+    #[test]
+    fn unit_vectors_are_kept_in_half_the_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut unit_ix = VectorIndex::create(dir.path(), "unit", 8).unwrap();
+        let mut raw_ix = VectorIndex::create(dir.path(), "raw", 8).unwrap();
+        for i in 0..3 {
+            unit_ix.add(&format!("u{i}"), &unit(i), "unit").unwrap();
+            raw_ix.add(&format!("r{i}"), &unit(i).iter().map(|x| x * 3.0).collect::<Vec<_>>(), "raw").unwrap();
+        }
+        unit_ix.save().unwrap();
+        raw_ix.save().unwrap();
+        assert_eq!(unit_ix.on_disk.as_ref().unwrap().scalar_kind(), ScalarKind::F16);
+        assert_eq!(raw_ix.on_disk.as_ref().unwrap().scalar_kind(), ScalarKind::F32);
+        raw_ix.add("r9", &unit(5), "raw").unwrap();
+        raw_ix.save().unwrap();
+        drop(raw_ix);
+        let raw_ix = VectorIndex::create(dir.path(), "raw", 8).unwrap();
+        assert_eq!(raw_ix.on_disk.as_ref().unwrap().scalar_kind(), ScalarKind::F32);
+        let mut buf = vec![0f32; 8];
+        assert!(raw_ix.get(raw_ix.id_to_key["r1"], &mut buf).unwrap());
+        assert_eq!(buf[1], 3.0, "a raw feature comes back at its own size");
     }
 }
 
