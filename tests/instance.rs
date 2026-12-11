@@ -57,11 +57,11 @@ fn a_store_carries_exactly_one_instance_with_the_declared_fields_spelled_pan() {
     );
 
     store.declare_instance(&facts(ROOT, 7401), "default/test").unwrap();
-    let iri = format!("https://repolex.ai/pan/Instance/{ROOT_ID}");
+    let iri = format!("https://subtexture.org/pan/Instance/{ROOT_ID}");
     assert_eq!(instances(&store), vec![format!("<{iri}>")]);
 
     let f = fields(&store, &iri);
-    let pan = "https://repolex.ai/ontology/pan/";
+    let pan = "https://subtexture.org/ontology/pan/";
     let get = |local: &str| -> Vec<String> {
         f.iter()
             .filter(|(p, _)| p == &format!("<{pan}{local}>"))
@@ -110,14 +110,14 @@ fn two_stores_of_one_daemon_carry_the_same_instance_id() {
     assert_eq!(instances(&sa), instances(&sb));
     assert_eq!(
         instances(&sa),
-        vec![format!("<https://repolex.ai/pan/Instance/{ROOT_ID}>")]
+        vec![format!("<https://subtexture.org/pan/Instance/{ROOT_ID}>")]
     );
 }
 
 #[test]
 fn a_second_open_leaves_exactly_one_instance_and_keeps_its_creation_date() {
     let dir = tempfile::tempdir().unwrap();
-    let iri = format!("https://repolex.ai/pan/Instance/{ROOT_ID}");
+    let iri = format!("https://subtexture.org/pan/Instance/{ROOT_ID}");
     let created = {
         let store = Pan::open(dir.path()).unwrap();
         store.declare_instance(&facts(ROOT, 7401), "default/test").unwrap();
@@ -146,6 +146,6 @@ fn a_second_open_leaves_exactly_one_instance_and_keeps_its_creation_date() {
         .unwrap();
     assert_eq!(
         instances(&store),
-        vec!["<https://repolex.ai/pan/Instance/%2FVolumes%2Fmy%20disk%2Fp%C3%A4n>"]
+        vec!["<https://subtexture.org/pan/Instance/%2FVolumes%2Fmy%20disk%2Fp%C3%A4n>"]
     );
 }

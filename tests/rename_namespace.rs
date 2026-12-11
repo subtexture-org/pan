@@ -4,8 +4,8 @@
 
 use pan::Pan;
 
-const OLD: &str = "https://repolex.ai/ontology/kit/copia/";
-const NEW: &str = "https://repolex.ai/ontology/copia/";
+const OLD: &str = "https://subtexture.org/ontology/kit/copia/";
+const NEW: &str = "https://subtexture.org/ontology/copia/";
 
 fn make_png(w: u32, h: u32, seed: u8) -> Vec<u8> {
     let mut out = Vec::new();

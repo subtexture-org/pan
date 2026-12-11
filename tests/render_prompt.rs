@@ -44,8 +44,8 @@ fn render_prompt_is_declared_settable_on_an_image_and_a_video_and_reaches_the_fi
         .unwrap();
     let facts: std::collections::HashMap<String, Vec<String>> =
         store.facts_for(&img.id).unwrap().into_iter().collect();
-    assert_eq!(facts["https://repolex.ai/ontology/pan/renderPrompt"], vec![prompt.to_string()]);
-    assert!(!facts.contains_key("https://repolex.ai/ontology/pan/renderRequestInformation"));
+    assert_eq!(facts["https://subtexture.org/ontology/pan/renderPrompt"], vec![prompt.to_string()]);
+    assert!(!facts.contains_key("https://subtexture.org/ontology/pan/renderRequestInformation"));
     let bytes = std::fs::read(store.layout.abs(&img.media_path)).unwrap();
     let packet = pan::xmp::read_xmp_packet_from_bytes(&bytes).unwrap().unwrap();
     assert!(packet.contains(&format!("<pan:renderPrompt>{prompt}</pan:renderPrompt>")), "{packet}");
@@ -67,5 +67,5 @@ fn render_prompt_is_declared_settable_on_an_image_and_a_video_and_reaches_the_fi
         .unwrap();
     let facts: std::collections::HashMap<String, Vec<String>> =
         store.facts_for(&img.id).unwrap().into_iter().collect();
-    assert_eq!(facts["https://repolex.ai/ontology/pan/renderPrompt"], vec!["second".to_string()]);
+    assert_eq!(facts["https://subtexture.org/ontology/pan/renderPrompt"], vec!["second".to_string()]);
 }

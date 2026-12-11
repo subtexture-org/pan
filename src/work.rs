@@ -353,7 +353,7 @@ mod tests {
     fn row(d: &str, id: &str) -> ImageRow {
         ImageRow {
             created_date: d.into(),
-            iri: format!("https://repolex.ai/pan/Image/{id}"),
+            iri: format!("https://subtexture.org/pan/Image/{id}"),
             id: id.into(),
             media_path: format!("image/img/source/{id}.png"),
             media_type: "image/png".into(),
@@ -380,7 +380,7 @@ mod tests {
             .map(|p| p.id)
             .collect();
         assert_eq!(ids, ["ccc", "abb", "bbb"], "the floor is inclusive");
-        w.mark_done("poseData", "m", "https://repolex.ai/pan/Image/ccc");
+        w.mark_done("poseData", "m", "https://subtexture.org/pan/Image/ccc");
         let ids: Vec<String> = w
             .pending("poseData", "m", 2, None)
             .into_iter()
@@ -433,7 +433,7 @@ mod tests {
             w.pending("vectorData", "e", 5, None).is_empty(),
             "no long caption yet"
         );
-        w.set_needs("https://repolex.ai/pan/Image/aaa", true, false);
+        w.set_needs("https://subtexture.org/pan/Image/aaa", true, false);
         assert_eq!(w.pending("regionData", "sam3", 5, None).len(), 1);
         assert!(w.pending("vectorData", "e", 5, None).is_empty());
         assert_eq!(
@@ -445,18 +445,18 @@ mod tests {
         assert!(w.pending_gated("vectorData", "geo", after.clone(), 5, None).is_empty(), "nothing has run");
         let req = vec![("poseData".to_string(), "m".to_string())];
         assert!(w.complete_candidates(&req, 5).is_empty());
-        w.mark_done("poseData", "m", "https://repolex.ai/pan/Image/aaa");
+        w.mark_done("poseData", "m", "https://subtexture.org/pan/Image/aaa");
         assert_eq!(w.complete_candidates(&req, 5), ["aaa"]);
         assert!(w.pending_gated("vectorData", "geo", after.clone(), 5, None).is_empty(), "depth has not run");
-        w.mark_done("depthData", "d", "https://repolex.ai/pan/Image/aaa");
+        w.mark_done("depthData", "d", "https://subtexture.org/pan/Image/aaa");
         assert_eq!(w.pending_gated("vectorData", "geo", after, 5, None).len(), 1, "both ran");
         assert!(
             w.complete_candidates(&[], 5).is_empty(),
             "no stage enabled: nothing is complete"
         );
-        w.mark_complete("https://repolex.ai/pan/Image/aaa");
+        w.mark_complete("https://subtexture.org/pan/Image/aaa");
         assert!(w.complete_candidates(&req, 5).is_empty());
-        w.remove_image("https://repolex.ai/pan/Image/aaa");
+        w.remove_image("https://subtexture.org/pan/Image/aaa");
         assert_eq!(w.images(), 0);
         assert!(w.pending("regionData", "sam3", 5, None).is_empty());
     }

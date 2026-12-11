@@ -211,8 +211,8 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "calamus"
-version = "0.1.2"
-source = "git+https://github.com/subtexture-org/calamus?rev=3d94fd0#3d94fd0cb1497eb7c4122df5b9a45af24f5501ec"
+version = "0.2.0"
+source = "git+https://github.com/subtexture-org/calamus?tag=v0.2.0#8c302b4feac77095ad7cbd36b3dbddb2dfc40125"
 dependencies = [
  "oxrdf",
  "oxttl",
@@ -1364,6 +1364,7 @@ dependencies = [
  "oxrdfio",
  "oxrocksdb-sys",
  "oxsdatatypes",
+ "rand 0.8.7",
  "rand 0.9.5",
  "rustc-hash",
  "siphasher",
@@ -1411,7 +1412,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxsdatatypes",
- "rand 0.9.5",
+ "rand 0.8.7",
  "sha2 0.10.9",
  "thiserror",
 ]
@@ -2281,7 +2282,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "oxsdatatypes",
- "rand 0.9.5",
+ "rand 0.8.7",
  "regex",
  "rustc-hash",
  "sha1",
@@ -2302,7 +2303,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "peg",
- "rand 0.9.5",
+ "rand 0.8.7",
  "thiserror",
 ]
 
@@ -2313,7 +2314,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aed7a854b8ea67618f8ce69aabb0e904d7704226060e9d5a2930eb3136c3fa3b"
 dependencies = [
  "oxrdf",
- "rand 0.9.5",
+ "rand 0.8.7",
  "spargebra",
 ]
 
@@ -2400,8 +2401,8 @@ dependencies = [
 
 [[package]]
 name = "tessera"
-version = "0.1.3"
-source = "git+https://github.com/subtexture-org/tessera?rev=b3d83914aa6b138a94a6b5d145eaed670c862125#b3d83914aa6b138a94a6b5d145eaed670c862125"
+version = "0.2.0"
+source = "git+https://github.com/subtexture-org/tessera?tag=v0.2.0#bfe16d491db0db8fcf6e2bb9d73c6f0067ed4644"
 dependencies = [
  "base64",
  "ed25519-dalek",

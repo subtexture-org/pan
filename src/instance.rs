@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn the_encoded_segment_survives_the_bracket_and_iri_forms_unchanged() {
         let id = instance_id_from_root(Path::new("/mnt/my disk/pän"));
-        let iri = format!("https://repolex.ai/pan/Instance/{id}");
+        let iri = format!("https://subtexture.org/pan/Instance/{id}");
         let bracket = crate::Addresses::unscoped().bracket(&iri);
         assert_eq!(bracket, format!("<pan/Instance/{id}>"));
         assert_eq!(

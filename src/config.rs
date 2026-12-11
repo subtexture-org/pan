@@ -13,22 +13,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub const PAN_NS: &str = "https://repolex.ai/ontology/pan/";
+pub const PAN_NS: &str = "https://subtexture.org/ontology/pan/";
 
 /// The a-box (instance) base. Subtexture-wide convention:
-/// `https://repolex.ai/<application>/<Class>/<instanceId>` — application slug,
+/// `https://subtexture.org/<application>/<Class>/<instanceId>` — application slug,
 /// then the CAPITALIZED class from the application's kit ontology, then the
-/// id. Pan is not special: `https://repolex.ai/pan/Image/k7m2p9x4`, with
+/// id. Pan is not special: `https://subtexture.org/pan/Image/k7m2p9x4`, with
 /// `Image` = `pan:Image` from ontology/pan.ttl. A SEPARATE constant from
 /// `PAN_NS` (vocabulary) — different lifecycles. The IRI is stable identity;
 /// a future resolver (Syrinx) can dereference it (Cool URIs).
 ///
 /// This is the shape of a store with no squad and user, whose root is
-/// `https://repolex.ai/`. A store that has them
+/// `https://subtexture.org/`. A store that has them
 /// carries them in every address, so no code that reads or writes a store
 /// uses this constant: it asks the store's [`crate::Addresses`]. It stays
 /// for tests and as the fixed point `Addresses` is checked against.
-pub const PAN_MEDIA_NS: &str = "https://repolex.ai/pan/";
+pub const PAN_MEDIA_NS: &str = "https://subtexture.org/pan/";
 
 /// The one named graph every fact pand writes goes into,
 /// `<pan/NamedGraph/pan>`, an instance of pan:NamedGraph, as a store
@@ -37,7 +37,7 @@ pub const PAN_MEDIA_NS: &str = "https://repolex.ai/pan/";
 /// store's root like every other address: code asks
 /// the store's [`crate::Addresses`] for it, and this constant stays for
 /// tests only.
-pub const PAN_GRAPH_IRI: &str = "https://repolex.ai/pan/NamedGraph/pan";
+pub const PAN_GRAPH_IRI: &str = "https://subtexture.org/pan/NamedGraph/pan";
 
 /// [`PAN_GRAPH_IRI`] as the graph name a quad is built with. For tests; a
 /// store's own graph is `Addresses::graph`.
@@ -45,13 +45,13 @@ pub fn pan_graph() -> oxigraph::model::GraphName {
     oxigraph::model::GraphName::NamedNode(oxigraph::model::NamedNode::new_unchecked(PAN_GRAPH_IRI))
 }
 
-pub const COPIA_NS: &str = "https://repolex.ai/ontology/copia/";
+pub const COPIA_NS: &str = "https://subtexture.org/ontology/copia/";
 
 /// The base kit's namespace. Pan WRITES nothing under it (every fact Pan
 /// records is spelled pan:, in the file and in the graph);
 /// it is here for the SPARQL prefix and to recognise a git-lex:id arriving
 /// in a producer's file as another store's identity, which stays out.
-pub const GIT_LEX_NS: &str = "https://repolex.ai/ontology/git-lex/";
+pub const GIT_LEX_NS: &str = "https://subtexture.org/ontology/git-lex/";
 
 /// RFC3339 in SYSTEM LOCAL time, to the second — the one timestamp format
 /// every `*Date` property carries (system time across the board, not UTC).
@@ -161,7 +161,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("pan.yml"),
-            "storage_id: my-store\nstorage_root: /mnt/media\nindex_id: clip-768\nprefixes:\n  copia: https://repolex.ai/ontology/kit/copia/\ndetectors:\n  embed: http://127.0.0.1:1215/embed\n",
+            "storage_id: my-store\nstorage_root: /mnt/media\nindex_id: clip-768\nprefixes:\n  copia: https://subtexture.org/ontology/kit/copia/\ndetectors:\n  embed: http://127.0.0.1:1215/embed\n",
         )
         .unwrap();
         let cfg = PanConfig::load(dir.path()).unwrap();

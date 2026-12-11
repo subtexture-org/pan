@@ -45,12 +45,12 @@ fn same_bytes_twice_are_independent_objects() {
 
     let fa = facts_map(&store, &a.id);
     assert_eq!(
-        fa["https://repolex.ai/ontology/pan/mediaPath"].len(),
+        fa["https://subtexture.org/ontology/pan/mediaPath"].len(),
         1,
         "exactly one mediaPath"
     );
     assert_eq!(
-        fa["https://repolex.ai/ontology/pan/mediaType"].len(),
+        fa["https://subtexture.org/ontology/pan/mediaType"].len(),
         1,
         "exactly one mediaType"
     );
@@ -208,11 +208,11 @@ fn standard_adobe_xmp_ingests_and_garbage_is_refused() {
 /// TRAVELS: a second store receiving the same bytes reads the same copia facts.
 #[test]
 fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
-    const COPIA: &str = "https://repolex.ai/ontology/copia/";
+    const COPIA: &str = "https://subtexture.org/ontology/copia/";
     let dir_a = tempfile::tempdir().unwrap();
     let store_a = Pan::open(dir_a.path()).unwrap();
     let block = format!(
-        "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\">\
+        "<rdf:Description rdf:about=\"https://subtexture.org/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\">\
            <copia:momentId>abcd2345efgh</copia:momentId>\
            <copia:origin>smoke</copia:origin>\
            <copia:genSteps rdf:datatype=\"http://www.w3.org/2001/XMLSchema#integer\">12</copia:genSteps>\
@@ -232,7 +232,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let typed = store_a
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}genSteps> 12 }}"
+            "ASK {{ <https://subtexture.org/copia/Moment/abcd2345efgh> <{COPIA}genSteps> 12 }}"
         ))
         .unwrap();
     assert!(
@@ -241,7 +241,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let ask_a = store_a
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
+            "ASK {{ <https://subtexture.org/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
         ))
         .unwrap();
     assert!(
@@ -272,7 +272,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let ask_b = store_b
         .query(&format!(
-            "ASK {{ <https://repolex.ai/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
+            "ASK {{ <https://subtexture.org/copia/Moment/abcd2345efgh> <{COPIA}origin> \"smoke\" }}"
         ))
         .unwrap();
     assert!(
@@ -281,7 +281,7 @@ fn copia_block_in_the_files_xmp_is_loaded_kept_and_travels() {
     );
     let stray = store_b
         .query(&format!(
-            "ASK {{ ?s <https://repolex.ai/ontology/git-lex/id> <{}> }}",
+            "ASK {{ ?s <https://subtexture.org/ontology/git-lex/id> <{}> }}",
             put.iri
         ))
         .unwrap();

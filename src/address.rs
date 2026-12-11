@@ -1,11 +1,11 @@
 //! The addresses of one store.
 //!
 //! Every instance address and graph name a store holds begins with the
-//! store's own root: `https://repolex.ai/{squad}/{user}/`
+//! store's own root: `https://subtexture.org/{squad}/{user}/`
 //! for a store that belongs to a soul with a squad and a username, and
-//! `https://repolex.ai/` for a store with neither. One pand serves many
+//! `https://subtexture.org/` for a store with neither. One pand serves many
 //! stores, so the root is a property of the open store, never a constant.
-//! Ontology addresses (`https://repolex.ai/ontology/...`) never carry it.
+//! Ontology addresses (`https://subtexture.org/ontology/...`) never carry it.
 //!
 //! With root `R`:
 //!
@@ -26,7 +26,7 @@ use oxigraph::model::{GraphName, NamedNode};
 
 /// Where every address begins. A store with no squad and user has this as
 /// its root.
-pub const PLATFORM_ROOT: &str = "https://repolex.ai/";
+pub const PLATFORM_ROOT: &str = "https://subtexture.org/";
 
 /// What follows the root in the name of the store's one named graph.
 const GRAPH_TAIL: &str = "pan/NamedGraph/pan";
@@ -66,13 +66,13 @@ pub struct Addresses {
 }
 
 impl Addresses {
-    /// The root with no squad and user: `https://repolex.ai/`.
+    /// The root with no squad and user: `https://subtexture.org/`.
     pub fn unscoped() -> Self {
         Addresses { root: PLATFORM_ROOT.to_string(), scope: None }
     }
 
     /// The root of one user's store in a squad:
-    /// `https://repolex.ai/{squad}/{user}/`. None when either name breaks
+    /// `https://subtexture.org/{squad}/{user}/`. None when either name breaks
     /// [`valid_username`].
     pub fn scoped(squad: &str, user: &str) -> Option<Self> {
         if !valid_username(squad) || !valid_username(user) {
@@ -84,8 +84,8 @@ impl Addresses {
         })
     }
 
-    /// Read a root back from its text: `https://repolex.ai/` or
-    /// `https://repolex.ai/{squad}/{user}/`. Any other shape is an error.
+    /// Read a root back from its text: `https://subtexture.org/` or
+    /// `https://subtexture.org/{squad}/{user}/`. Any other shape is an error.
     pub fn from_root(root: &str) -> Result<Self> {
         let rest = root
             .strip_prefix(PLATFORM_ROOT)
@@ -152,7 +152,7 @@ impl Addresses {
     }
 
     /// The root a graph name says its store has, if the name is a Pan graph
-    /// name: it starts with `https://repolex.ai/` and ends with
+    /// name: it starts with `https://subtexture.org/` and ends with
     /// `pan/NamedGraph/pan`, and the root is everything before that ending.
     pub fn root_of_graph_name(graph_iri: &str) -> Option<&str> {
         if !graph_iri.starts_with(PLATFORM_ROOT) {
@@ -164,7 +164,7 @@ impl Addresses {
     /// The short reference form of an address, as an image file's XMP and
     /// an HTTP answer carry it.
     ///
-    /// A store with no squad and user drops `https://repolex.ai/` and keeps
+    /// A store with no squad and user drops `https://subtexture.org/` and keeps
     /// the rest, whatever it is. A store with a squad and user writes:
     ///
     /// - a thing under its own root as three segments, `<pan/Image/x>`;
@@ -174,7 +174,7 @@ impl Addresses {
     ///
     /// Anything else is returned as it was given, the full address. That
     /// includes an address in the shape with no squad and user,
-    /// `https://repolex.ai/pan/Image/x`, met by a store that has them:
+    /// `https://subtexture.org/pan/Image/x`, met by a store that has them:
     /// written as three segments it would read back as a thing of this
     /// store, which it is not.
     pub fn bracket(&self, iri: &str) -> String {
@@ -212,7 +212,7 @@ impl Addresses {
     /// Three segments name a thing of this store. In a store with a squad
     /// and user, four segments name a thing of another user in the same
     /// squad and five a thing in another squad; any other count is not a
-    /// reference. A store with no squad and user puts `https://repolex.ai/`
+    /// reference. A store with no squad and user puts `https://subtexture.org/`
     /// in front of whatever has three segments or more.
     pub fn iri_from_bracket(&self, text: &str) -> Option<String> {
         let inner = text.trim().strip_prefix('<')?.strip_suffix('>')?;
@@ -236,8 +236,8 @@ impl Addresses {
 
     /// A full address handed in from outside, as this store holds it. A
     /// store with a squad and user is still handed addresses in the shape
-    /// with neither, `https://repolex.ai/pan/Image/x` or
-    /// `https://repolex.ai/copia/Moment/x`, by callers and producers that
+    /// with neither, `https://subtexture.org/pan/Image/x` or
+    /// `https://subtexture.org/copia/Moment/x`, by callers and producers that
     /// learned them before the store's addresses moved. In this store such
     /// an address names this store's own thing, the same reading a move of
     /// the store's addresses gives it, and it is returned in the store's
@@ -317,12 +317,12 @@ fn repo_yml_of(store_root: &Path) -> Option<PathBuf> {
 /// The root and visibility a store's repo declares. The store is
 /// `<repo>/.pan`, and `<repo>/.lex/repo.yml` names `squad:` and `username:`;
 /// when both are there and both pass [`valid_username`] the root is
-/// `https://repolex.ai/{squad}/{username}/`, otherwise `https://repolex.ai/`.
+/// `https://subtexture.org/{squad}/{username}/`, otherwise `https://subtexture.org/`.
 /// `visibility:` is `private`, `shared` or `public`, `private` when absent;
 /// any other value is an error naming the file and the value.
 /// `readable_by:` lists whom a shared store is shared with, each the address
-/// of a soul (`https://repolex.ai/{squad}/{user}/soul/Soul/{user}`) or of a
-/// whole squad (`https://repolex.ai/{squad}`). Both keys may instead sit in
+/// of a soul (`https://subtexture.org/{squad}/{user}/soul/Soul/{user}`) or of a
+/// whole squad (`https://subtexture.org/{squad}`). Both keys may instead sit in
 /// an `access:` block.
 ///
 /// A missing file declares nothing. A file that is not YAML is warned about
@@ -391,50 +391,50 @@ mod tests {
     #[test]
     fn a_store_with_no_squad_and_user_keeps_the_addresses_it_always_had() {
         let a = Addresses::unscoped();
-        assert_eq!(a.root(), "https://repolex.ai/");
+        assert_eq!(a.root(), "https://subtexture.org/");
         assert_eq!(a.media_ns(), crate::config::PAN_MEDIA_NS);
         assert_eq!(a.graph_iri(), crate::config::PAN_GRAPH_IRI);
         assert_eq!(a.graph(), crate::config::pan_graph());
         assert_eq!(a.owner_iri(), None);
         assert_eq!((a.squad(), a.user()), (None, None));
-        assert_eq!(a.bracket("https://repolex.ai/pan/Image/x"), "<pan/Image/x>");
-        assert_eq!(a.bracket("https://repolex.ai/a/b/c/d/e/f"), "<a/b/c/d/e/f>");
+        assert_eq!(a.bracket("https://subtexture.org/pan/Image/x"), "<pan/Image/x>");
+        assert_eq!(a.bracket("https://subtexture.org/a/b/c/d/e/f"), "<a/b/c/d/e/f>");
         assert_eq!(a.bracket("urn:other"), "urn:other");
-        assert_eq!(a.iri_from_bracket("<copia/Moment/m1>").as_deref(), Some("https://repolex.ai/copia/Moment/m1"));
-        assert_eq!(a.iri_from_bracket("<a/b/c/d>").as_deref(), Some("https://repolex.ai/a/b/c/d"));
+        assert_eq!(a.iri_from_bracket("<copia/Moment/m1>").as_deref(), Some("https://subtexture.org/copia/Moment/m1"));
+        assert_eq!(a.iri_from_bracket("<a/b/c/d>").as_deref(), Some("https://subtexture.org/a/b/c/d"));
         assert_eq!(a.iri_from_bracket("<copia/Moment>"), None);
-        assert_eq!(a.own_form("https://repolex.ai/pan/Image/x"), "https://repolex.ai/pan/Image/x");
+        assert_eq!(a.own_form("https://subtexture.org/pan/Image/x"), "https://subtexture.org/pan/Image/x");
     }
 
     #[test]
     fn a_store_with_a_squad_and_user_carries_them_in_every_address() {
         let a = scoped();
-        assert_eq!(a.root(), "https://repolex.ai/mysquad/alice/");
+        assert_eq!(a.root(), "https://subtexture.org/mysquad/alice/");
         assert_eq!((a.squad(), a.user()), (Some("mysquad"), Some("alice")));
-        assert_eq!(a.media_ns(), "https://repolex.ai/mysquad/alice/pan/");
-        assert_eq!(a.instance_iri("Image", "abcd2345"), "https://repolex.ai/mysquad/alice/pan/Image/abcd2345");
-        assert_eq!(a.graph_iri(), "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan");
-        assert_eq!(a.owner_iri().as_deref(), Some("https://repolex.ai/mysquad/alice/soul/Soul/alice"));
+        assert_eq!(a.media_ns(), "https://subtexture.org/mysquad/alice/pan/");
+        assert_eq!(a.instance_iri("Image", "abcd2345"), "https://subtexture.org/mysquad/alice/pan/Image/abcd2345");
+        assert_eq!(a.graph_iri(), "https://subtexture.org/mysquad/alice/pan/NamedGraph/pan");
+        assert_eq!(a.owner_iri().as_deref(), Some("https://subtexture.org/mysquad/alice/soul/Soul/alice"));
         assert_eq!(Addresses::from_root(a.root()).unwrap(), a);
         assert_eq!(Addresses::root_of_graph_name(&a.graph_iri()), Some(a.root()));
-        assert_eq!(Addresses::root_of_graph_name(crate::config::PAN_GRAPH_IRI), Some("https://repolex.ai/"));
+        assert_eq!(Addresses::root_of_graph_name(crate::config::PAN_GRAPH_IRI), Some("https://subtexture.org/"));
         assert_eq!(Addresses::root_of_graph_name("https://example.org/pan/NamedGraph/pan"), None);
-        assert!(Addresses::from_root("https://repolex.ai/onlyone/").is_err());
+        assert!(Addresses::from_root("https://subtexture.org/onlyone/").is_err());
     }
 
     #[test]
     fn brackets_of_a_scoped_store_count_segments() {
         let a = scoped();
-        let own = "https://repolex.ai/mysquad/alice/pan/Image/x";
-        let squadmate = "https://repolex.ai/mysquad/bob/copia/Moment/m1";
-        let elsewhere = "https://repolex.ai/othersquad/someuser/pan/Image/y";
+        let own = "https://subtexture.org/mysquad/alice/pan/Image/x";
+        let squadmate = "https://subtexture.org/mysquad/bob/copia/Moment/m1";
+        let elsewhere = "https://subtexture.org/othersquad/someuser/pan/Image/y";
         assert_eq!(a.bracket(own), "<pan/Image/x>");
-        assert_eq!(a.bracket("https://repolex.ai/mysquad/alice/copia/Moment/m1"), "<copia/Moment/m1>");
+        assert_eq!(a.bracket("https://subtexture.org/mysquad/alice/copia/Moment/m1"), "<copia/Moment/m1>");
         assert_eq!(a.bracket(squadmate), "<bob/copia/Moment/m1>");
         assert_eq!(a.bracket(elsewhere), "<othersquad/someuser/pan/Image/y>");
         // The shape with no squad and user is never shortened here: three
         // segments would read back as this store's own thing.
-        let old = "https://repolex.ai/pan/Image/x";
+        let old = "https://subtexture.org/pan/Image/x";
         assert_eq!(a.bracket(old), old);
         assert_eq!(a.bracket("urn:other"), "urn:other");
 
@@ -450,8 +450,8 @@ mod tests {
         // Any namespace: a full address in the shape with no squad and user
         // names this store's thing. Ontology addresses, other stores and
         // anything that is not namespace/Class/id stay as given.
-        assert_eq!(a.own_form("https://repolex.ai/copia/Moment/m1"), "https://repolex.ai/mysquad/alice/copia/Moment/m1");
-        for same in [own, squadmate, elsewhere, "https://repolex.ai/ontology/pan/Image", "https://repolex.ai/pan/Image", "urn:other"] {
+        assert_eq!(a.own_form("https://subtexture.org/copia/Moment/m1"), "https://subtexture.org/mysquad/alice/copia/Moment/m1");
+        for same in [own, squadmate, elsewhere, "https://subtexture.org/ontology/pan/Image", "https://subtexture.org/pan/Image", "urn:other"] {
             assert_eq!(a.own_form(same), same);
         }
         assert_eq!(Addresses::unscoped().own_form(old), old);
@@ -512,8 +512,8 @@ mod store_tests {
     use crate::{Pan, QueryResults, PAN_NS};
     use oxigraph::model::{GraphNameRef, Quad};
 
-    const SCOPED_ROOT: &str = "https://repolex.ai/mysquad/alice/";
-    const SCOPED_GRAPH: &str = "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan";
+    const SCOPED_ROOT: &str = "https://subtexture.org/mysquad/alice/";
+    const SCOPED_GRAPH: &str = "https://subtexture.org/mysquad/alice/pan/NamedGraph/pan";
     const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
     fn png(seed: u8) -> Vec<u8> {
@@ -529,7 +529,7 @@ mod store_tests {
             "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
              <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
              <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-             <rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\">\n\
+             <rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\n\
              {root_fields}\n\
              </rdf:Description>\n\
              </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
@@ -683,8 +683,8 @@ mod store_tests {
         assert_eq!(in_graph, all.len() - description.len(), "every other statement is in <{SCOPED_GRAPH}>");
         for q in &all {
             let text = q.to_string();
-            assert!(!text.contains("<https://repolex.ai/pan/"), "an address without the store's root: {text}");
-            assert!(!text.contains("<https://repolex.ai/copia/"), "an address without the store's root: {text}");
+            assert!(!text.contains("<https://subtexture.org/pan/"), "an address without the store's root: {text}");
+            assert!(!text.contains("<https://subtexture.org/copia/"), "an address without the store's root: {text}");
         }
 
         // The files a store writes name the same graph in the fourth column.
@@ -697,7 +697,7 @@ mod store_tests {
         for text in [&record_text, &set_text] {
             assert!(!text.is_empty());
             assert!(text.lines().all(|l| l.ends_with(&fourth)), "{text}");
-            assert!(!text.contains("<https://repolex.ai/pan/"), "{text}");
+            assert!(!text.contains("<https://subtexture.org/pan/"), "{text}");
         }
 
         // Closed and opened again, the store has the same root, the set
@@ -743,7 +743,7 @@ mod store_tests {
             format!("<pan/Image/{id}>"),
             format!("{SCOPED_ROOT}pan/Image/{id}"),
             // The address from before the store's addresses carried a root.
-            format!("https://repolex.ai/pan/Image/{id}"),
+            format!("https://subtexture.org/pan/Image/{id}"),
         ];
         for form in &forms {
             assert_eq!(&crate::bare_id(form), id, "{form}");
@@ -780,8 +780,8 @@ mod store_tests {
         assert_eq!(
             found,
             vec![
-                "https://repolex.ai/mysquad/bob/copia/Moment/m2".to_string(),
-                "https://repolex.ai/othersquad/someuser/copia/Moment/m3".to_string(),
+                "https://subtexture.org/mysquad/bob/copia/Moment/m2".to_string(),
+                "https://subtexture.org/othersquad/someuser/copia/Moment/m3".to_string(),
             ]
         );
     }
@@ -794,7 +794,7 @@ mod store_tests {
         // The repo declares nothing yet: the store is written with no root.
         let pan = Pan::open(&store_root).unwrap();
         let put = pan.put(&png(1), Some("image/png")).unwrap();
-        assert_eq!(put.iri, format!("https://repolex.ai/pan/Image/{}", put.id));
+        assert_eq!(put.iri, format!("https://subtexture.org/pan/Image/{}", put.id));
         drop(pan);
 
         // Now the repo names a squad and a username. The data has not been
@@ -804,10 +804,10 @@ mod store_tests {
         assert_eq!(pan.addresses(), &Addresses::unscoped());
         assert_eq!(
             pan.addresses_to_move(),
-            Some(("https://repolex.ai/".to_string(), SCOPED_ROOT.to_string()))
+            Some(("https://subtexture.org/".to_string(), SCOPED_ROOT.to_string()))
         );
         let next = pan.put(&png(2), Some("image/png")).unwrap();
-        assert_eq!(next.iri, format!("https://repolex.ai/pan/Image/{}", next.id), "one shape in one store");
+        assert_eq!(next.iri, format!("https://subtexture.org/pan/Image/{}", next.id), "one shape in one store");
         let graphs: Vec<String> = pan.store.named_graphs().map(|g| g.unwrap().to_string()).collect();
         assert_eq!(graphs, vec![format!("<{}>", crate::config::PAN_GRAPH_IRI)]);
         assert!(!pan.store.iter().any(|q| q.unwrap().to_string().contains("mysquad")));
@@ -831,7 +831,7 @@ mod store_tests {
         let (_dir, store_root) = soul("private");
         let pan = Pan::open(&store_root).unwrap();
         let stray = Quad::new(
-            oxigraph::model::NamedNode::new_unchecked("https://repolex.ai/pan/Image/old00001"),
+            oxigraph::model::NamedNode::new_unchecked("https://subtexture.org/pan/Image/old00001"),
             oxigraph::model::NamedNode::new_unchecked(RDF_TYPE),
             oxigraph::model::NamedNode::new_unchecked(format!("{PAN_NS}Image")),
             crate::config::pan_graph(),

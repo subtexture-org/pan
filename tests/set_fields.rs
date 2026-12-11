@@ -200,7 +200,7 @@ fn related_to_id_adds_links_one_at_a_time_and_unset_names_the_one_to_drop() {
     let links = pan_fact(&store, &a, "relatedToId");
     assert_eq!(links.len(), 2, "{links:?}");
     assert!(links.iter().any(|l| l.ends_with(&format!("/ImageSet/{set}"))));
-    assert!(links.iter().any(|l| l == &format!("https://repolex.ai/pan/Image/{}", pan::bare_id(&b))));
+    assert!(links.iter().any(|l| l == &format!("https://subtexture.org/pan/Image/{}", pan::bare_id(&b))));
     assert_eq!(store.imageset_members(&set).unwrap().len(), 1, "the set door sees the link");
     let xmp = xmp_of(&store, &a);
     assert!(xmp.contains(&format!("<pan:relatedToId>&lt;pan/ImageSet/{set}&gt;</pan:relatedToId>")), "{xmp}");

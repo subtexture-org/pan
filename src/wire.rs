@@ -104,7 +104,7 @@ mod tests {
             .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
             .unwrap();
         // Splice an iTXt chunk with an XMP packet before IEND.
-        let xmp = b"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:copia=\"https://repolex.ai/copia/\"><copia:Moment>SECRET-MOMENT-TEXT</copia:Moment></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+        let xmp = b"<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:copia=\"https://subtexture.org/copia/\"><copia:Moment>SECRET-MOMENT-TEXT</copia:Moment></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
         let mut data = Vec::new();
         data.extend_from_slice(b"XML:com.adobe.xmp\0\0\0\0\0");
         data.extend_from_slice(xmp);

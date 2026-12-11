@@ -80,7 +80,7 @@ fn full_store_describe_query_search_roundtrip() {
     assert_eq!(wolf.id.len(), 8, "panId is a short assigned id");
     assert_eq!(
         wolf.iri,
-        format!("https://repolex.ai/pan/Image/{}", wolf.id),
+        format!("https://subtexture.org/pan/Image/{}", wolf.id),
         "subject is a standard full https IRI"
     );
 
@@ -107,13 +107,13 @@ fn full_store_describe_query_search_roundtrip() {
         vec!["wolf"]
     );
     assert_eq!(
-        facts_map["https://repolex.ai/ontology/pan/id"],
+        facts_map["https://subtexture.org/ontology/pan/id"],
         vec![wolf.iri.clone()],
         "pan:id identity fact present (the IRI itself)"
     );
     assert_eq!(
         facts_map["http://www.w3.org/1999/02/22-rdf-syntax-ns#type"],
-        vec!["https://repolex.ai/ontology/pan/Image".to_string()],
+        vec!["https://subtexture.org/ontology/pan/Image".to_string()],
         "instance is typed against the kit ontology class"
     );
 
@@ -306,7 +306,7 @@ fn travel_copy_ingests_on_put_into_fresh_store() {
     );
     // The receiving store's identity is its OWN, not the source's.
     assert_eq!(
-        facts["https://repolex.ai/ontology/pan/id"],
+        facts["https://subtexture.org/ontology/pan/id"],
         vec![put_b.iri.clone()],
         "pan:id is the receiving store's own, never the source's"
     );

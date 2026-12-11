@@ -191,7 +191,7 @@ fn a_video_that_arrives_with_xmp_keeps_it_and_its_facts_land() {
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-         <rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\">\n\
+         <rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\n\
          <pan:relatedToId>&lt;pan/Image/{}&gt;</pan:relatedToId>\n\
          <pan:mediaCreatedDate>2026-11-08T02:47:00-08:00</pan:mediaCreatedDate>\n\
          </rdf:Description>\n\

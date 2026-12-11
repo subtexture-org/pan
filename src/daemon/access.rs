@@ -157,7 +157,7 @@ mod tests {
     /// shared with the squad, and a bare store that is nobody's.
     fn daemon(dir: &std::path::Path) -> Daemon {
         let mut stores = String::from("stores:\n");
-        for (name, visibility, genesis) in [("alice", "private", "a"), ("bob", "shared\nreadable_by:\n  - https://repolex.ai/mysquad", "b"), ("carol", "shared", "d")] {
+        for (name, visibility, genesis) in [("alice", "private", "a"), ("bob", "shared\nreadable_by:\n  - https://subtexture.org/mysquad", "b"), ("carol", "shared", "d")] {
             let repo = dir.join(name);
             std::fs::create_dir_all(repo.join(".git")).unwrap();
             std::fs::create_dir_all(repo.join(".lex")).unwrap();
@@ -179,7 +179,7 @@ mod tests {
     /// A soul's own token: no service acting for it.
     fn soul(squad: &str, name: &str, genesis: &str) -> Caller {
         Caller {
-            subject: format!("https://repolex.ai/{squad}/{name}/soul/Soul/{name}"),
+            subject: format!("https://subtexture.org/{squad}/{name}/soul/Soul/{name}"),
             genesis: genesis.repeat(40),
             squad: Some(squad.to_string()),
             username: Some(name.to_string()),

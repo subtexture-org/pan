@@ -412,9 +412,9 @@ pub struct ChangedImageOut {
 
 #[derive(Deserialize, ToSchema)]
 pub struct RenameNamespaceBody {
-    /// The namespace IRI the facts are under now, e.g. `https://repolex.ai/ontology/kit/copia/`.
+    /// The namespace IRI the facts are under now, e.g. `https://subtexture.org/ontology/kit/copia/`.
     pub from: String,
-    /// The namespace IRI they move to, e.g. `https://repolex.ai/ontology/copia/`.
+    /// The namespace IRI they move to, e.g. `https://subtexture.org/ontology/copia/`.
     pub to: String,
 }
 

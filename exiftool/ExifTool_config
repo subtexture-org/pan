@@ -10,26 +10,26 @@
 # then RESTART the viewer (ExifTool reads this once per process).
 
 %panEnrichment = (
-    NAMESPACE   => { 'pan' => 'https://repolex.ai/ontology/pan/' },
+    NAMESPACE   => { 'pan' => 'https://subtexture.org/ontology/pan/' },
     STRUCT_NAME => 'PanEnrichment',
     id => { }, model => { }, path => { }, modelReplyPath => { }, producedDate => { },
 );
 
 %panRegionData = (
-    NAMESPACE   => { 'pan' => 'https://repolex.ai/ontology/pan/' },
+    NAMESPACE   => { 'pan' => 'https://subtexture.org/ontology/pan/' },
     STRUCT_NAME => 'PanRegionData',
     id => { }, model => { }, path => { }, modelReplyPath => { }, producedDate => { }, count => { }, requestNouns => { }, requestMinConfidence => { }, requestPolygonVerts => { },
 );
 
 %panThumbnail = (
-    NAMESPACE   => { 'pan' => 'https://repolex.ai/ontology/pan/' },
+    NAMESPACE   => { 'pan' => 'https://subtexture.org/ontology/pan/' },
     STRUCT_NAME => 'PanThumbnail',
     id => { }, path => { }, producedDate => { }, width => { }, height => { },
 );
 
 %Image::ExifTool::UserDefined::pan = (
     GROUPS    => { 0 => 'pan:Image', 1 => 'pan:Image', 2 => 'Image' },
-    NAMESPACE => { 'pan' => 'https://repolex.ai/ontology/pan/' },
+    NAMESPACE => { 'pan' => 'https://subtexture.org/ontology/pan/' },
     WRITABLE  => 'string',
     bbox => { },
     count => { },
@@ -111,7 +111,7 @@
 
 %Image::ExifTool::UserDefined::copia = (
     GROUPS    => { 0 => 'copia:Moment', 1 => 'copia:Moment', 2 => 'Image' },
-    NAMESPACE => { 'copia' => 'https://repolex.ai/ontology/copia/' },
+    NAMESPACE => { 'copia' => 'https://subtexture.org/ontology/copia/' },
     WRITABLE  => 'string',
     action => { },
     aestheticAppeal => { },

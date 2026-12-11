@@ -91,7 +91,7 @@ pub struct MediaSet {
     pub class: String,
     /// The bare id, the same token the file name and the IRI carry.
     pub id: String,
-    /// `https://repolex.ai/pan/<Class>/<id>` — the identity (`pan:id`).
+    /// `https://subtexture.org/pan/<Class>/<id>` — the identity (`pan:id`).
     pub iri: String,
     /// `pan:title`: one short line naming the set (pan.ttl 0.4.28). At most
     /// one; absent until someone gives it.

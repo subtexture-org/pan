@@ -115,7 +115,7 @@ mod tests {
         let mut m = HashMap::new();
         m.insert(
             "pan".to_string(),
-            "https://repolex.ai/ontology/pan/".to_string(),
+            "https://subtexture.org/ontology/pan/".to_string(),
         );
         m.insert(
             "dc".to_string(),
@@ -139,7 +139,7 @@ mod tests {
         );
         assert_eq!(
             resolve_predicate("panId", &p, "pan").unwrap().as_str(),
-            "https://repolex.ai/ontology/pan/panId"
+            "https://subtexture.org/ontology/pan/panId"
         );
     }
 
@@ -148,7 +148,7 @@ mod tests {
         // The anti-silent-drop contract: a typo'd prefix is an ERROR, not a
         // vanished fact.
         let facts = Facts::new().with("copai:sceneMood", "calm");
-        let subj = NamedNode::new("https://repolex.ai/pan/Image/abc123xy").unwrap();
+        let subj = NamedNode::new("https://subtexture.org/pan/Image/abc123xy").unwrap();
         let err = facts.into_quads(&subj, &prefixes(), "pan", &crate::Addresses::unscoped()).unwrap_err();
         assert!(
             err.to_string().contains("unknown prefix 'copai'"),
@@ -161,7 +161,7 @@ mod tests {
         let mut facts = Facts::new();
         facts.insert("dc:subject", "wolves");
         facts.insert("dc:subject", "forest");
-        let subj = NamedNode::new("https://repolex.ai/pan/Image/abc123xy").unwrap();
+        let subj = NamedNode::new("https://subtexture.org/pan/Image/abc123xy").unwrap();
         let quads = facts.into_quads(&subj, &prefixes(), "pan", &crate::Addresses::unscoped()).unwrap();
         assert_eq!(quads.len(), 2);
     }
