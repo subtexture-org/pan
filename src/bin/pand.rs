@@ -176,7 +176,7 @@ fn help() -> String {
            pand move-addresses <org/store>\n      \
                Rewrite every address in one store so it begins with the squad and user\n      \
                that the soul's .lex/repo.yml names, for example\n      \
-               https://repolex.ai/mysquad/alice/pan/Image/abcd2345.\n      \
+               https://subtexture.org/mysquad/alice/pan/Image/abcd2345.\n      \
                <org/store> names the store, for example mysquad/alice.\n      \
                pand must be stopped first; this command refuses to run beside one.\n      \
                It builds a new graph store beside the old one, checks that the two hold\n      \

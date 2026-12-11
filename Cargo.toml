@@ -26,7 +26,7 @@ oxigraph = { version = "0.5.6", features = ["rdf-12"] }
 # question asked with a subtexture: name finds what Pan stores under pan:.
 # spargebra is the parser oxigraph itself is built from; calamus works on its
 # parsed query and pand hands that straight to the evaluator.
-calamus = { git = "https://github.com/subtexture-org/calamus", rev = "3d94fd0", features = ["turtle"] }
+calamus = { git = "https://github.com/subtexture-org/calamus", tag = "v0.2.0", features = ["turtle"] }
 spargebra = { version = "0.4.6", features = ["sparql-12"] }
 usearch = "2.25"
 
@@ -44,7 +44,7 @@ flate2 = "1"
 base64 = "0.22"
 # Checking a caller's signed token (daemon/identity.rs): the check every
 # Subtexture daemon shares.
-tessera = { git = "https://github.com/subtexture-org/tessera", rev = "b3d83914aa6b138a94a6b5d145eaed670c862125" }
+tessera = { git = "https://github.com/subtexture-org/tessera", tag = "v0.2.0" }
 # Thumbnails: decode png/jpeg/webp/gif, resize, encode jpeg.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
 

@@ -156,9 +156,9 @@ media volume call it. Ids must be unique on a machine.
 ### Addresses
 
 Every address in a store begins with the store's root. A store with no
-squad and user has the root `https://repolex.ai/`, so an image is
-`https://repolex.ai/pan/Image/abcd2345`. A soul's store has the root
-`https://repolex.ai/{squad}/{user}/`. The short form `<pan/Image/abcd2345>`
+squad and user has the root `https://subtexture.org/`, so an image is
+`https://subtexture.org/pan/Image/abcd2345`. A soul's store has the root
+`https://subtexture.org/{squad}/{user}/`. The short form `<pan/Image/abcd2345>`
 is relative to the store's root and is what the commands, the HTTP answers
 and the XMP in the files use.
 
@@ -763,7 +763,7 @@ Other fields:
 - `where`: optional SPARQL patterns constraining `?s`, the image, with
   `pan:`, `copia:` and `git-lex:` declared. It runs first and the ranking
   happens among the images it admits. For example
-  `"where": "?s pan:relatedToId <https://repolex.ai/pan/ImageSet/x> ."`
+  `"where": "?s pan:relatedToId <https://subtexture.org/pan/ImageSet/x> ."`
   searches inside one set. Without `where` there is no graph pass.
 - `k`: how many hits, default 10.
 - `index`: the vector index to search, named by its model. Default: the
@@ -943,7 +943,7 @@ gives both:
 
 ```json
 { "identity": "subtexture",
-  "caller": "https://repolex.ai/soul/Soul/<identity id>",
+  "caller": "https://subtexture.org/soul/Soul/<identity id>",
   "actor": "example-ui" }
 ```
 
@@ -987,15 +987,15 @@ the caller may read.
 
 ```json
 { "org": "mysquad", "store": "alice",
-  "base": "https://repolex.ai/mysquad/alice/",
+  "base": "https://subtexture.org/mysquad/alice/",
   "folder": "/home/me/agents/mysquad/alice",
   "as_of": {},
   "root": "/home/me/agents/mysquad/alice/.pan",
   "is_default": true,
   "indexes": { "qwen3-vl-embedding-2b": { "dim": 2048, "count": 1200 } },
-  "graphs": [ { "graph": "https://repolex.ai/mysquad/alice/pan/NamedGraph/pan",
+  "graphs": [ { "graph": "https://subtexture.org/mysquad/alice/pan/NamedGraph/pan",
                 "kind": "media",
-                "owner": "https://repolex.ai/mysquad/alice/soul/Soul/alice",
+                "owner": "https://subtexture.org/mysquad/alice/soul/Soul/alice",
                 "visibility": "private" } ] }
 ```
 
@@ -1076,7 +1076,7 @@ pand move-addresses mysquad/alice
 
 Rewrites every address in one store so it begins with the squad and user
 that the soul's `.lex/repo.yml` names, for example
-`https://repolex.ai/mysquad/alice/pan/Image/k7m2p9x4`. `pand` must be
+`https://subtexture.org/mysquad/alice/pan/Image/k7m2p9x4`. `pand` must be
 stopped first. The command builds a new graph beside the old one, checks
 that the two hold the same number of statements, rewrites the store's record
 files, and only then puts the new graph in place. No image or video file is

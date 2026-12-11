@@ -1,8 +1,8 @@
 //! Moving a store's addresses from one root to another.
 //!
 //! Every instance address and the graph name in a store begin with the
-//! store's root: `https://repolex.ai/` for a store that belongs to nobody in
-//! particular, `https://repolex.ai/{squad}/{user}/` for a soul's store.
+//! store's root: `https://subtexture.org/` for a store that belongs to nobody in
+//! particular, `https://subtexture.org/{squad}/{user}/` for a soul's store.
 //! A store written under the first root has it in every statement. This
 //! module rewrites it to the second.
 //!
@@ -52,7 +52,7 @@ use crate::layout::PanLayout as Layout;
 
 pub use crate::address::PLATFORM_ROOT;
 /// Ontology addresses never carry a store's root.
-const ONTOLOGY_ROOT: &str = "https://repolex.ai/ontology/";
+const ONTOLOGY_ROOT: &str = "https://subtexture.org/ontology/";
 /// The marker `Pan::open` refuses a store for.
 pub const IN_PROGRESS: &str = "address-move-in-progress";
 /// The store being built.
@@ -381,7 +381,7 @@ pub fn move_addresses(layout: &Layout, from: &str, to: &str, say: &dyn Fn(&str))
 mod tests {
     use super::*;
 
-    const TO: &str = "https://repolex.ai/mysquad/alice/";
+    const TO: &str = "https://subtexture.org/mysquad/alice/";
 
     fn mover() -> Mover {
         Mover::new(PLATFORM_ROOT, TO).unwrap()
@@ -391,24 +391,24 @@ mod tests {
     fn an_address_takes_the_root_and_everything_else_is_left() {
         let m = mover();
         let moved = |iri: &str| m.moved(iri).unwrap();
-        assert_eq!(moved("https://repolex.ai/pan/Image/abcd2345").as_deref(), Some("https://repolex.ai/mysquad/alice/pan/Image/abcd2345"));
-        assert_eq!(moved("https://repolex.ai/pan/NamedGraph/pan").as_deref(), Some("https://repolex.ai/mysquad/alice/pan/NamedGraph/pan"));
+        assert_eq!(moved("https://subtexture.org/pan/Image/abcd2345").as_deref(), Some("https://subtexture.org/mysquad/alice/pan/Image/abcd2345"));
+        assert_eq!(moved("https://subtexture.org/pan/NamedGraph/pan").as_deref(), Some("https://subtexture.org/mysquad/alice/pan/NamedGraph/pan"));
         assert_eq!(
-            moved("https://repolex.ai/copia/Moment/sha256:93b4").as_deref(),
-            Some("https://repolex.ai/mysquad/alice/copia/Moment/sha256:93b4")
+            moved("https://subtexture.org/copia/Moment/sha256:93b4").as_deref(),
+            Some("https://subtexture.org/mysquad/alice/copia/Moment/sha256:93b4")
         );
         // Ontology addresses, the wider web, and what is already moved.
-        assert_eq!(moved("https://repolex.ai/ontology/pan/Image"), None);
+        assert_eq!(moved("https://subtexture.org/ontology/pan/Image"), None);
         assert_eq!(moved("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"), None);
-        assert_eq!(moved("https://repolex.ai/mysquad/alice/pan/Image/abcd2345"), None);
+        assert_eq!(moved("https://subtexture.org/mysquad/alice/pan/Image/abcd2345"), None);
         // Under the old root and not namespace/Class/id: refused, not guessed.
-        assert!(m.moved("https://repolex.ai/mysquad/bob/pan/Image/abcd2345").is_err());
-        assert!(m.moved("https://repolex.ai/pan/Image").is_err());
-        assert!(m.moved("https://repolex.ai/pan/image/abcd2345").is_err());
+        assert!(m.moved("https://subtexture.org/mysquad/bob/pan/Image/abcd2345").is_err());
+        assert!(m.moved("https://subtexture.org/pan/Image").is_err());
+        assert!(m.moved("https://subtexture.org/pan/image/abcd2345").is_err());
         // An id with a path in it: moved as it is.
         assert_eq!(
-            moved("https://repolex.ai/copia/Outfit/PART_ONE/part_two").as_deref(),
-            Some("https://repolex.ai/mysquad/alice/copia/Outfit/PART_ONE/part_two")
+            moved("https://subtexture.org/copia/Outfit/PART_ONE/part_two").as_deref(),
+            Some("https://subtexture.org/mysquad/alice/copia/Outfit/PART_ONE/part_two")
         );
     }
 
@@ -416,30 +416,30 @@ mod tests {
     fn a_move_back_takes_the_root_off_again() {
         let back = Mover::new(TO, PLATFORM_ROOT).unwrap();
         assert_eq!(
-            back.moved("https://repolex.ai/mysquad/alice/pan/Image/abcd2345").unwrap().as_deref(),
-            Some("https://repolex.ai/pan/Image/abcd2345")
+            back.moved("https://subtexture.org/mysquad/alice/pan/Image/abcd2345").unwrap().as_deref(),
+            Some("https://subtexture.org/pan/Image/abcd2345")
         );
-        assert_eq!(back.moved("https://repolex.ai/ontology/pan/Image").unwrap(), None);
+        assert_eq!(back.moved("https://subtexture.org/ontology/pan/Image").unwrap(), None);
     }
 
     #[test]
     fn only_a_move_between_the_platform_root_and_one_store_is_a_move() {
         assert!(Mover::new(PLATFORM_ROOT, PLATFORM_ROOT).is_err());
-        assert!(Mover::new(TO, "https://repolex.ai/mysquad/bob/").is_err());
+        assert!(Mover::new(TO, "https://subtexture.org/mysquad/bob/").is_err());
         assert!(Mover::new("https://example.org/", TO).is_err());
-        assert!(Mover::new(PLATFORM_ROOT, "https://repolex.ai/mysquad/alice").is_err());
+        assert!(Mover::new(PLATFORM_ROOT, "https://subtexture.org/mysquad/alice").is_err());
     }
 
     #[test]
     fn a_record_file_is_rewritten_in_every_column_and_a_second_pass_changes_nothing() {
         let m = mover();
-        let before = "<https://repolex.ai/pan/Image/a> <https://repolex.ai/ontology/pan/relatedToId> <https://repolex.ai/copia/Moment/m1> <https://repolex.ai/pan/NamedGraph/pan> .\n\
-                      <https://repolex.ai/pan/Image/a> <https://repolex.ai/ontology/pan/title> \"see <https://repolex.ai/pan/Image/a>\" <https://repolex.ai/pan/NamedGraph/pan> .\n";
+        let before = "<https://subtexture.org/pan/Image/a> <https://subtexture.org/ontology/pan/relatedToId> <https://subtexture.org/copia/Moment/m1> <https://subtexture.org/pan/NamedGraph/pan> .\n\
+                      <https://subtexture.org/pan/Image/a> <https://subtexture.org/ontology/pan/title> \"see <https://subtexture.org/pan/Image/a>\" <https://subtexture.org/pan/NamedGraph/pan> .\n";
         let after = m.nquads(before).unwrap().unwrap();
         assert_eq!(
             after,
-            "<https://repolex.ai/mysquad/alice/pan/Image/a> <https://repolex.ai/ontology/pan/relatedToId> <https://repolex.ai/mysquad/alice/copia/Moment/m1> <https://repolex.ai/mysquad/alice/pan/NamedGraph/pan> .\n\
-             <https://repolex.ai/mysquad/alice/pan/Image/a> <https://repolex.ai/ontology/pan/title> \"see <https://repolex.ai/pan/Image/a>\" <https://repolex.ai/mysquad/alice/pan/NamedGraph/pan> .\n"
+            "<https://subtexture.org/mysquad/alice/pan/Image/a> <https://subtexture.org/ontology/pan/relatedToId> <https://subtexture.org/mysquad/alice/copia/Moment/m1> <https://subtexture.org/mysquad/alice/pan/NamedGraph/pan> .\n\
+             <https://subtexture.org/mysquad/alice/pan/Image/a> <https://subtexture.org/ontology/pan/title> \"see <https://subtexture.org/pan/Image/a>\" <https://subtexture.org/mysquad/alice/pan/NamedGraph/pan> .\n"
         );
         // Text is text: an address written inside a title is not an address.
         assert_eq!(m.nquads(&after).unwrap(), None);
@@ -453,16 +453,16 @@ mod tests {
         let layout = Layout::resolve(dir.path(), None);
         fs::create_dir_all(layout.media_root.join("image/enrichment/pose")).unwrap();
         fs::create_dir_all(layout.pocket.join("ImageSet")).unwrap();
-        let data = "<https://repolex.ai/pan/Image/a> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://repolex.ai/ontology/pan/Image> <https://repolex.ai/pan/NamedGraph/pan> .\n\
-                    <https://repolex.ai/pan/Image/a> <https://repolex.ai/ontology/pan/relatedToId> <https://repolex.ai/copia/Moment/m1> <https://repolex.ai/pan/NamedGraph/pan> .\n\
-                    <https://repolex.ai/pan/Image/a> <https://repolex.ai/ontology/pan/rating> \"4\"^^<http://www.w3.org/2001/XMLSchema#integer> <https://repolex.ai/pan/NamedGraph/pan> .\n";
+        let data = "<https://subtexture.org/pan/Image/a> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://subtexture.org/ontology/pan/Image> <https://subtexture.org/pan/NamedGraph/pan> .\n\
+                    <https://subtexture.org/pan/Image/a> <https://subtexture.org/ontology/pan/relatedToId> <https://subtexture.org/copia/Moment/m1> <https://subtexture.org/pan/NamedGraph/pan> .\n\
+                    <https://subtexture.org/pan/Image/a> <https://subtexture.org/ontology/pan/rating> \"4\"^^<http://www.w3.org/2001/XMLSchema#integer> <https://subtexture.org/pan/NamedGraph/pan> .\n";
         let store = Store::open(&layout.oxigraph_root).unwrap();
         store.load_from_reader(RdfParser::from_format(RdfFormat::NQuads), data.as_bytes()).unwrap();
         store.flush().unwrap();
         drop(store);
         fs::write(layout.media_root.join("image/enrichment/pose/a.pose.m.nq"), data).unwrap();
         fs::write(layout.pocket.join("ImageSet/s.nq"), data.lines().next().unwrap().to_string() + "\n").unwrap();
-        fs::write(layout.media_root.join("image/enrichment/pose/a.pose.m.json"), "{\"https://repolex.ai/pan/Image/a\":1}").unwrap();
+        fs::write(layout.media_root.join("image/enrichment/pose/a.pose.m.json"), "{\"https://subtexture.org/pan/Image/a\":1}").unwrap();
         (dir, layout)
     }
 
@@ -480,18 +480,18 @@ mod tests {
         assert_eq!(store.len().unwrap(), 3);
         for q in store.iter() {
             let q = q.unwrap().to_string();
-            assert!(q.contains("https://repolex.ai/mysquad/alice/pan/NamedGraph/pan"), "{q}");
-            assert!(!q.contains("<https://repolex.ai/pan/") && !q.contains("<https://repolex.ai/copia/"), "{q}");
+            assert!(q.contains("https://subtexture.org/mysquad/alice/pan/NamedGraph/pan"), "{q}");
+            assert!(!q.contains("<https://subtexture.org/pan/") && !q.contains("<https://subtexture.org/copia/"), "{q}");
         }
         drop(store);
         // The store as it was is beside it, untouched.
         let old = Store::open(&r.kept).unwrap();
-        assert!(old.iter().all(|q| q.unwrap().to_string().contains("<https://repolex.ai/pan/NamedGraph/pan>")));
+        assert!(old.iter().all(|q| q.unwrap().to_string().contains("<https://subtexture.org/pan/NamedGraph/pan>")));
         // The files moved with it; a file that is not a record file did not.
         let record = fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.nq")).unwrap();
-        assert!(record.contains("/mysquad/alice/copia/Moment/m1") && !record.contains("<https://repolex.ai/pan/"));
+        assert!(record.contains("/mysquad/alice/copia/Moment/m1") && !record.contains("<https://subtexture.org/pan/"));
         assert!(fs::read_to_string(layout.pocket.join("ImageSet/s.nq")).unwrap().contains("/mysquad/alice/pan/Image/a"));
-        assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.json")).unwrap().contains("https://repolex.ai/pan/Image/a"));
+        assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.json")).unwrap().contains("https://subtexture.org/pan/Image/a"));
         // A second move over a store already moved is refused, loudly.
         assert!(move_addresses(&layout, PLATFORM_ROOT, TO, &quiet).unwrap_err().to_string().contains("moved before"));
     }
@@ -500,12 +500,12 @@ mod tests {
     fn a_file_that_cannot_be_read_stops_the_move_before_anything_changes() {
         let (_dir, layout) = store_on_disk();
         let bad = layout.media_root.join("image/enrichment/pose/b.pose.m.nq");
-        fs::write(&bad, "<https://repolex.ai/pan/Image/b> broken\n").unwrap();
+        fs::write(&bad, "<https://subtexture.org/pan/Image/b> broken\n").unwrap();
         let err = format!("{:#}", move_addresses(&layout, PLATFORM_ROOT, TO, &quiet).unwrap_err());
         assert!(err.contains("b.pose.m.nq"), "{err}");
         // Nothing rewritten, the store untouched, and the marker left so no
         // pand opens the store until someone has looked.
-        assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.nq")).unwrap().contains("<https://repolex.ai/pan/Image/a>"));
+        assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.nq")).unwrap().contains("<https://subtexture.org/pan/Image/a>"));
         assert!(!layout.pocket.join(KEPT).exists());
         assert!(layout.pocket.join(IN_PROGRESS).exists());
         // With the file put right, the same move runs to the end.
@@ -543,7 +543,7 @@ mod tests {
             let pan = crate::Pan::open(&root).unwrap();
             let iri = pan.put(&png, Some("image/png")).unwrap().iri;
             pan.flush().unwrap();
-            assert!(iri.starts_with("https://repolex.ai/pan/Image/"), "{iri}");
+            assert!(iri.starts_with("https://subtexture.org/pan/Image/"), "{iri}");
             (iri, pan.store.len().unwrap())
         };
         fs::create_dir_all(soul.join(".lex")).unwrap();
@@ -575,7 +575,7 @@ mod tests {
         for q in pan.store.iter() {
             let q = q.unwrap();
             let text = q.to_string();
-            assert!(!text.contains("<https://repolex.ai/pan/"), "{text}");
+            assert!(!text.contains("<https://subtexture.org/pan/"), "{text}");
             if q.graph_name == GraphName::DefaultGraph {
                 in_the_unnamed_graph += 1;
             }

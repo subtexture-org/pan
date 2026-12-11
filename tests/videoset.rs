@@ -94,7 +94,7 @@ fn a_videoset_holds_clips_only_through_every_door_and_survives_a_reopen() {
     // Door 3: a clip arrives naming a VideoSet that does not exist: made.
     let named = "film-two";
     let xmp = format!(
-        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\">\n<pan:relatedToId>&lt;pan/VideoSet/{named}&gt;</pan:relatedToId>\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\n<pan:relatedToId>&lt;pan/VideoSet/{named}&gt;</pan:relatedToId>\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
     );
     let clip_with = pan::video::with_xmp(CLIP, &xmp).unwrap();
     let clip_c = store.put(&clip_with, Some("video/mp4")).unwrap();

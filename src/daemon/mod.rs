@@ -388,6 +388,6 @@ mod name_tests {
                 .collect::<Vec<_>>(),
             _ => Vec::new(),
         };
-        assert_eq!(named, vec!["<https://repolex.ai/testsquad/alice/pan/Store/alice>".to_string()]);
+        assert_eq!(named, vec!["<https://subtexture.org/testsquad/alice/pan/Store/alice>".to_string()]);
     }
 }

@@ -153,7 +153,7 @@ mod tests {
     use ed25519_dalek::Signer;
 
     const KID: &str = "495d8c70114a9918ecba0bc4d49ba3653b5930fb";
-    const OLD: &str = "https://repolex.ai/soul/Soul/";
+    const OLD: &str = "https://subtexture.org/soul/Soul/";
     const NOW: u64 = 1_800_000_000;
     const DAY: u64 = 24 * 3600;
     const SERVICE: &str = "some-ui";
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn the_address_a_token_must_carry_is_the_one_listed_with_its_key() {
-        let named = "https://repolex.ai/mysquad/alice/soul/Soul/alice";
+        let named = "https://subtexture.org/mysquad/alice/soul/Soul/alice";
         let m = Machine::new(Some(named));
         // The listed address is accepted and is what the caller is known by.
         let t = sign(&header(), &claims(named, "subtexture", NOW - 10, NOW + 3600), &key());
@@ -351,7 +351,7 @@ mod tests {
     fn a_grant_signed_under_the_old_address_is_refused_once_the_key_lists_a_new_one() {
         let x = x_of(&service_key());
         assert!(Machine::new(None).grants("g1", &x, false).check(&good_acting()).is_ok());
-        let m = Machine::new(Some("https://repolex.ai/mysquad/alice/soul/Soul/alice")).grants("g1", &x, false);
+        let m = Machine::new(Some("https://subtexture.org/mysquad/alice/soul/Soul/alice")).grants("g1", &x, false);
         assert!(m.check(&good_acting()).unwrap_err().contains("different identity"));
     }
 

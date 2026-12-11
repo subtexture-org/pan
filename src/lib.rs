@@ -10,9 +10,9 @@
 //!   is emitted that the ontology does not declare.
 //! - Identity is `pan:id`, the Thing's IRI, spelled pan: in the graph as in
 //!   the file (the universal id by owl:equivalentProperty)
-//!   `https://repolex.ai/pan/Image/<id>`, assigned once, never content-derived.
+//!   `https://subtexture.org/pan/Image/<id>`, assigned once, never content-derived.
 //!   A store that belongs to a squad and user carries them in every address,
-//!   `https://repolex.ai/<squad>/<user>/pan/Image/<id>` (see `address.rs`).
+//!   `https://subtexture.org/<squad>/<user>/pan/Image/<id>` (see `address.rs`).
 //! - Every fact sits in the store's one named graph, `pan/NamedGraph/pan`,
 //!   and a query with no GRAPH clause sees it.
 //! - Ingest order: bytes on disk (with Pan's XMP written into them) → thumbnail
@@ -126,7 +126,7 @@ pub const SUBTEXTURE_ONTOLOGY_TTL: &str = include_str!("../ontology/subtexture.t
 
 /// The names of the base ontology. Nothing is stored under them: they are
 /// what a question may be asked in, and Pan answers from its own spellings.
-pub const SHARED_NAMES_NS: &str = "https://repolex.ai/ontology/subtexture/";
+pub const SHARED_NAMES_NS: &str = "https://subtexture.org/ontology/subtexture/";
 
 /// What each shared name, and each Pan class with subclasses, is asked as.
 /// Built once, from the two ontology files compiled into this binary and
@@ -142,7 +142,7 @@ pub fn shared_names() -> &'static calamus::Index {
 /// A graph a caller names under this address holds an ontology, and a
 /// question put to it is about the declarations themselves: left as written.
 fn rewrite_options() -> calamus::Options {
-    calamus::Options { ontology_graph_prefixes: vec!["https://repolex.ai/ontology/".into()], ontology_graphs: vec![] }
+    calamus::Options { ontology_graph_prefixes: vec!["https://subtexture.org/ontology/".into()], ontology_graphs: vec![] }
 }
 
 /// The `owl:versionInfo` of the compiled-in ontology ("0.3.5"), or "?" if the
@@ -175,9 +175,9 @@ pub(crate) const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#ty
 /// `owl:equivalentProperty` bridges in pan.ttl and are what a store written
 /// by an older binary may still carry.
 const IDENTITY_PREDICATES: [&str; 3] = [
-    "https://repolex.ai/ontology/pan/id",
-    "https://repolex.ai/ontology/git-lex/id",
-    "https://repolex.ai/ontology/subtexture/id",
+    "https://subtexture.org/ontology/pan/id",
+    "https://subtexture.org/ontology/git-lex/id",
+    "https://subtexture.org/ontology/subtexture/id",
 ];
 
 /// The file in a store's `_ignore` directory that says a move of the
@@ -186,7 +186,7 @@ const IDENTITY_PREDICATES: [&str; 3] = [
 pub const ADDRESS_MOVE_MARKER: &str = migrate::IN_PROGRESS;
 
 /// The root the data in a store is under, read from the names of its
-/// graphs: the one whose name starts with `https://repolex.ai/` and ends
+/// graphs: the one whose name starts with `https://subtexture.org/` and ends
 /// with `pan/NamedGraph/pan`. None for a store that holds no such graph
 /// yet. More than one is an error that names them: a store holds one shape
 /// of address.
@@ -322,7 +322,7 @@ pub struct RetypedDates {
 /// full IRI, or the bare id — and return the bare id. The id is the last
 /// segment, so the store's root makes no difference: a store whose
 /// addresses carry a squad and user still takes the address without them,
-/// `https://repolex.ai/pan/Image/x`, from a caller that learned it earlier.
+/// `https://subtexture.org/pan/Image/x`, from a caller that learned it earlier.
 pub fn bare_id(given: &str) -> String {
     let s = given.trim();
     let s = s
@@ -1484,8 +1484,8 @@ mod ontology_copy_tests {
             oxigraph::sparql::QueryResults::Boolean(b) => b,
             _ => unreachable!(),
         };
-        let pre = "PREFIX pan: <https://repolex.ai/ontology/pan/> \
-                   PREFIX s: <https://repolex.ai/ontology/subtexture/> \
+        let pre = "PREFIX pan: <https://subtexture.org/ontology/pan/> \
+                   PREFIX s: <https://subtexture.org/ontology/subtexture/> \
                    PREFIX owl: <http://www.w3.org/2002/07/owl#> \
                    PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> ";
         assert!(ask(&format!("{pre} ASK {{ pan:Node rdfs:subClassOf s:Thing }}")));
@@ -1768,7 +1768,7 @@ const MEDIA_LOCKS: usize = 64;
 /// file was last written. A cleared mark is a row too, with the defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedImage {
-    /// The full IRI, `https://repolex.ai/pan/Image/x`.
+    /// The full IRI, `https://subtexture.org/pan/Image/x`.
     pub iri: String,
     pub updated_date: String,
     pub rating: u8,
@@ -5959,17 +5959,17 @@ mod add_xmp_tests {
         let dir = tempfile::tempdir().unwrap();
         let pan = Pan::open(dir.path()).unwrap();
         let put = pan.put(&tiny_png(), Some("image/png")).unwrap();
-        let moment = "https://repolex.ai/copia/Moment/abc123";
+        let moment = "https://subtexture.org/copia/Moment/abc123";
         let fragment = format!(
             "<rdf:Description rdf:about=\"\" xmlns:pan=\"{PAN_NS}\"><pan:mediaCreatedDate>2026-11-01T03:58:12-08:00</pan:mediaCreatedDate></rdf:Description>\
-             <rdf:Description rdf:about=\"{moment}\" xmlns:copia=\"https://repolex.ai/ontology/copia/\"><copia:renderRequestDate>2026-09-19T23:23:45-07:00</copia:renderRequestDate></rdf:Description>"
+             <rdf:Description rdf:about=\"{moment}\" xmlns:copia=\"https://subtexture.org/ontology/copia/\"><copia:renderRequestDate>2026-09-19T23:23:45-07:00</copia:renderRequestDate></rdf:Description>"
         );
         let added = pan.add_xmp(&put.id, &fragment).unwrap();
         assert_eq!(added.statements, 2);
         assert_eq!(added.inserted, 2);
         assert_eq!(added.descriptions, 2);
         assert!(graph_has(&pan, &put.iri, &format!("{PAN_NS}mediaCreatedDate"), &format!("\"2026-11-01T03:58:12-08:00\"^^<{XSD_NS}dateTime>")));
-        assert!(graph_has(&pan, moment, "https://repolex.ai/ontology/copia/renderRequestDate", "\"2026-09-19T23:23:45-07:00\""));
+        assert!(graph_has(&pan, moment, "https://subtexture.org/ontology/copia/renderRequestDate", "\"2026-09-19T23:23:45-07:00\""));
         // The file carries both: the producer's Description as written, and
         // Pan's own block re-authored with the date.
         let bytes = fs::read(pan.layout.abs(&put.media_path)).unwrap();
@@ -6520,8 +6520,8 @@ mod shared_names_tests {
         out
     }
 
-    const P: &str = "https://repolex.ai/ontology/pan/";
-    const D: &str = "https://repolex.ai/pan/";
+    const P: &str = "https://subtexture.org/ontology/pan/";
+    const D: &str = "https://subtexture.org/pan/";
 
     /// A store with two delivered images (everything pand writes for them)
     /// and, beside them in Pan's graph, the shapes the cases need: a video,
@@ -6542,10 +6542,10 @@ GRAPH <{g}> {{
   <{D}Video/vid00001> a pan:Video ; pan:title "film" .
   <{D}Image/both0001> a pan:Image , pan:Video .
   <{D}ImageSet/set00001> a pan:ImageSet ; pan:title "a set" .
-  <https://repolex.ai/copia/Moment/m1> a <https://repolex.ai/ontology/copia/Moment> ; pan:title "not Pan's" .
+  <https://subtexture.org/copia/Moment/m1> a <https://subtexture.org/ontology/copia/Moment> ; pan:title "not Pan's" .
   _:was rdf:reifies <<( <{a}> pan:title "earlier" )>> .
 }}
-GRAPH <https://repolex.ai/ontology/pan> {{
+GRAPH <https://subtexture.org/ontology/pan> {{
   <{D}Image/declared> <{SHARED_NAMES_NS}title> "as declared" .
 }}
 "#
@@ -6683,7 +6683,7 @@ GRAPH <https://repolex.ai/ontology/pan> {{
     #[test]
     fn case_8_a_graph_that_holds_an_ontology_is_read_as_written() {
         let (_d, pan, ..) = store();
-        let found = asked(&pan, "SELECT ?s ?t WHERE { GRAPH <https://repolex.ai/ontology/pan> { ?s subtexture:title ?t } }");
+        let found = asked(&pan, "SELECT ?s ?t WHERE { GRAPH <https://subtexture.org/ontology/pan> { ?s subtexture:title ?t } }");
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("as declared"));
     }

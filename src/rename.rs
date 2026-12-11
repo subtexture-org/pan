@@ -320,18 +320,18 @@ mod tests {
     fn a_record_file_takes_the_new_name_as_a_predicate_only() {
         let from = pan_iri("model");
         let to = pan_iri("enrichmentModel");
-        let before = "<https://repolex.ai/a/b/pan/Pose/p1> <https://repolex.ai/ontology/pan/model> \"rtmw-x-l\" <https://repolex.ai/a/b/pan/NamedGraph/pan> .\n\
-                      <https://repolex.ai/a/b/pan/Image/i1> <https://repolex.ai/ontology/pan/title> \"about <https://repolex.ai/ontology/pan/model>\" <https://repolex.ai/a/b/pan/NamedGraph/pan> .\n";
+        let before = "<https://subtexture.org/a/b/pan/Pose/p1> <https://subtexture.org/ontology/pan/model> \"rtmw-x-l\" <https://subtexture.org/a/b/pan/NamedGraph/pan> .\n\
+                      <https://subtexture.org/a/b/pan/Image/i1> <https://subtexture.org/ontology/pan/title> \"about <https://subtexture.org/ontology/pan/model>\" <https://subtexture.org/a/b/pan/NamedGraph/pan> .\n";
         let after = nquads(before, &from, &to).unwrap().unwrap();
         assert_eq!(
             after,
-            "<https://repolex.ai/a/b/pan/Pose/p1> <https://repolex.ai/ontology/pan/enrichmentModel> \"rtmw-x-l\" <https://repolex.ai/a/b/pan/NamedGraph/pan> .\n\
-             <https://repolex.ai/a/b/pan/Image/i1> <https://repolex.ai/ontology/pan/title> \"about <https://repolex.ai/ontology/pan/model>\" <https://repolex.ai/a/b/pan/NamedGraph/pan> .\n"
+            "<https://subtexture.org/a/b/pan/Pose/p1> <https://subtexture.org/ontology/pan/enrichmentModel> \"rtmw-x-l\" <https://subtexture.org/a/b/pan/NamedGraph/pan> .\n\
+             <https://subtexture.org/a/b/pan/Image/i1> <https://subtexture.org/ontology/pan/title> \"about <https://subtexture.org/ontology/pan/model>\" <https://subtexture.org/a/b/pan/NamedGraph/pan> .\n"
         );
         // A second pass finds the name only inside the title and changes nothing.
         assert_eq!(nquads(&after, &from, &to).unwrap(), None);
         // A longer name that begins the same way is another property.
-        let other = "<https://repolex.ai/a/b/pan/Enrichment/e1> <https://repolex.ai/ontology/pan/modelReplyPath> \"x.json\" <https://repolex.ai/a/b/pan/NamedGraph/pan> .\n";
+        let other = "<https://subtexture.org/a/b/pan/Enrichment/e1> <https://subtexture.org/ontology/pan/modelReplyPath> \"x.json\" <https://subtexture.org/a/b/pan/NamedGraph/pan> .\n";
         assert_eq!(nquads(other, &from, &to).unwrap(), None);
     }
 

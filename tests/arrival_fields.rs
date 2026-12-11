@@ -27,7 +27,7 @@ fn png_with(seed: u8, root_fields: &str) -> Vec<u8> {
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n\
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
-         <rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\" xmlns:copia=\"https://repolex.ai/ontology/copia/\">\n\
+         <rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\" xmlns:copia=\"https://subtexture.org/ontology/copia/\">\n\
          {root_fields}\n\
          </rdf:Description>\n\
          </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
@@ -48,7 +48,7 @@ fn facts(store: &Pan, id: &str) -> std::collections::HashMap<String, Vec<String>
     store.facts_for(id).unwrap().into_iter().collect()
 }
 
-const P: &str = "https://repolex.ai/ontology/pan/";
+const P: &str = "https://subtexture.org/ontology/pan/";
 
 #[test]
 fn media_created_date_from_the_file_lands_in_the_graph_and_the_file() {
@@ -75,7 +75,7 @@ fn media_created_date_from_the_file_lands_in_the_graph_and_the_file() {
     );
     assert_eq!(
         f[&format!("{P}relatedToId")],
-        vec!["https://repolex.ai/copia/Moment/abcd2345efgh-2-2".to_string()]
+        vec!["https://subtexture.org/copia/Moment/abcd2345efgh-2-2".to_string()]
     );
     assert_eq!(
         f[&format!("{P}mediaPath")],

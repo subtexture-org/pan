@@ -141,7 +141,7 @@ Videos have no `enrichment/` folder, because the stages run on images only.
 A record file is N-Quads, `.nq`: one statement per line, the same statements
 the graph holds, serialized. Every line names the store's one named graph in
 its fourth column. For a store with no squad and user that graph is
-`<https://repolex.ai/pan/NamedGraph/pan>`. A query with no `GRAPH` clause
+`<https://subtexture.org/pan/NamedGraph/pan>`. A query with no `GRAPH` clause
 reads it.
 
 ## Naming rules

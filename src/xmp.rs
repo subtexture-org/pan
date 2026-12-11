@@ -239,12 +239,46 @@ pub fn read_xmp_packet_from_bytes(png_bytes: &[u8]) -> Result<Option<String>> {
     crate::pngchunk::read_xmp(png_bytes)
 }
 
+/// The root every address in a packet was written under before the platform
+/// moved to `https://subtexture.org/`. Files written then still carry it.
+const LEGACY_ROOT: &str = "https://repolex.ai/";
+/// The root addresses are written under now.
+const CURRENT_ROOT: &str = "https://subtexture.org/";
+
+/// A packet with every address under the earlier root moved to the current
+/// one, so a file written before the move reads exactly as one written after
+/// it. Only an address is moved: the earlier root is replaced where it opens
+/// an attribute value (a namespace declaration, `rdf:about`, `rdf:resource`)
+/// or a bracketed address (`&lt;…&gt;`). The same characters inside an
+/// element's text are left as written. Every reader goes
+/// through this, so a file is read the same whichever root it was written
+/// under, and the next write stores the current one.
+pub fn canonical_addresses(packet: &str) -> std::borrow::Cow<'_, str> {
+    if !packet.contains(LEGACY_ROOT) {
+        return std::borrow::Cow::Borrowed(packet);
+    }
+    let mut out = String::with_capacity(packet.len());
+    let mut rest = packet;
+    while let Some(at) = rest.find(LEGACY_ROOT) {
+        let before = &rest[..at];
+        let opens_address = before.ends_with('"')
+            || before.ends_with('\'')
+            || before.ends_with("&lt;");
+        out.push_str(before);
+        out.push_str(if opens_address { CURRENT_ROOT } else { LEGACY_ROOT });
+        rest = &rest[at + LEGACY_ROOT.len()..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// Split an XMP packet into its top-level `<rdf:Description …>…</rdf:Description>`
 /// elements, verbatim. `pan_authored` says whether an element is Pan's own
 /// root block (it declares the pan namespace and carries `pan:mediaPath`), which
 /// Pan re-authors on every write; every OTHER Description is someone else's
 /// and is preserved exactly as found.
 pub fn split_descriptions(packet: &str) -> Vec<(bool, String)> {
+    let packet = &canonical_addresses(packet);
     let Some(start) = find_rdf_open(packet) else {
         return Vec::new();
     };
@@ -428,6 +462,7 @@ pub fn load_fragment_statements(
 /// media IRI. The WHOLE element is validated first, as written, so a
 /// Description that never closes is an error rather than a silent "none".
 fn parse_producer_quads(packet: &str, media_iri: &str) -> Result<Vec<oxigraph::model::Quad>> {
+    let packet = &canonical_addresses(packet);
     let (s, e) = match (find_rdf_open(packet), packet.rfind("</rdf:RDF>")) {
         (Some(s), Some(e)) if e > s => (s, e + "</rdf:RDF>".len()),
         _ => return Err(anyhow!("XMP packet has no rdf:RDF element")),
@@ -614,6 +649,7 @@ pub type StructBags = Vec<(String, Vec<Vec<(String, ObjTerm)>>)>;
 /// order. Predicates come back as full IRIs (namespace expansion is the
 /// parser's job, not a prefix-map lookup).
 pub fn parse_packet(packet: &str) -> Result<Vec<ParsedSubject>> {
+    let packet = &canonical_addresses(packet);
     // The packet wraps <rdf:RDF> in <?xpacket?> + <x:xmpmeta>; oxigraph wants
     // bare RDF/XML, so slice the rdf:RDF element out. Match on the FULL tag
     // (with its `<` and a following space or `>`) so an rdf:RDF string sitting
@@ -872,7 +908,7 @@ pub fn parse_packet(packet: &str) -> Result<Vec<ParsedSubject>> {
 /// A root Description with an empty about becomes THIS subject; we map it back
 /// to `None` (= the media object itself). Never stored — a parse-time marker
 /// only (kept in the pan namespace family; no urn: anywhere in Pan).
-const XMP_BASE: &str = "https://repolex.ai/ontology/pan/xmp-root";
+const XMP_BASE: &str = "https://subtexture.org/ontology/pan/xmp-root";
 
 /// Re-declare every namespace prefix the packet defines onto the `<rdf:RDF>`
 /// element, so a prefix declared inside one element is usable by its SIBLINGS.
@@ -1063,7 +1099,7 @@ pub(crate) mod tests {
     /// Test helper: a packet with only the identity block filled in.
     fn simple_packet(id: &str, media: &str, created: &str) -> String {
         build_packet(&ImagePacket {
-            iri: format!("https://repolex.ai/pan/Image/{id}"),
+            iri: format!("https://subtexture.org/pan/Image/{id}"),
             created_date: created.into(),
             fields: vec![("mediaPath".into(), FieldValue::Scalar(media.into()))],
             ..Default::default()
@@ -1125,13 +1161,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_file_written_under_the_earlier_root_reads_as_one_written_now() {
+        // The same packet twice: once as a file stamped before the move
+        // carries it, once as it is written now. A producer's block and
+        // Pan's own block, a namespace, an rdf:about, an rdf:resource and a
+        // bracketed address all sit under the root.
+        let written = |root: &str| {
+            producer_packet(&format!(
+                "<rdf:Description rdf:about=\"{root}copia/Moment/abcd2345efgh\" xmlns:copia=\"{root}ontology/copia/\" xmlns:pan=\"{root}ontology/pan/\">\n\
+                   <copia:momentId>abcd2345efgh</copia:momentId>\n\
+                   <copia:note>see {root}docs for more</copia:note>\n\
+                   <rdf:type rdf:resource=\"{root}ontology/copia/Moment\"/>\n\
+                 </rdf:Description>\n\
+                 <rdf:Description rdf:about=\"\" xmlns:pan=\"{root}ontology/pan/\">\n\
+                   <pan:relatedToId>&lt;{root}copia/Moment/abcd2345efgh&gt;</pan:relatedToId>\n\
+                 </rdf:Description>\n\
+                 <rdf:Description rdf:about=\"\" xmlns:pan=\"{root}ontology/pan/\">\n\
+                   <pan:id>&lt;pan/Image/wxyz2345&gt;</pan:id>\n\
+                   <pan:mediaPath>a/b.png</pan:mediaPath>\n\
+                 </rdf:Description>"
+            ))
+        };
+        let earlier = written(LEGACY_ROOT);
+        let now = written(CURRENT_ROOT);
+        // Running text is not an address and stays as the producer wrote it.
+        let now = now.replace(
+            &format!("see {CURRENT_ROOT}docs"),
+            &format!("see {LEGACY_ROOT}docs"),
+        );
+        assert_eq!(canonical_addresses(&earlier), now);
+        assert_eq!(canonical_addresses(&now), now);
+
+        // Pan's own block is recognised in the earlier file, so it is
+        // replaced on the next write and never kept as a producer's.
+        let parts = split_descriptions(&earlier);
+        assert_eq!(parts, split_descriptions(&now));
+        assert_eq!(parts.iter().filter(|(pan_authored, _)| *pan_authored).count(), 1);
+
+        // The statements loaded are the same, all under the current root.
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
+        let addr = crate::Addresses::unscoped();
+        let from_earlier = load_packet_statements(&earlier, image, &addr).unwrap();
+        let from_now = load_packet_statements(&now, image, &addr).unwrap();
+        let text = |qs: &[oxigraph::model::Quad]| {
+            let mut v: Vec<String> = qs.iter().map(|q| q.to_string()).collect();
+            v.sort();
+            v
+        };
+        assert!(!from_earlier.is_empty());
+        assert_eq!(text(&from_earlier), text(&from_now));
+        assert!(from_earlier.iter().any(|q| q.predicate.as_str() == format!("{PAN_NS}relatedToId")));
+        assert!(from_earlier.iter().all(|q| {
+            !q.subject.to_string().contains(LEGACY_ROOT) && !q.predicate.as_str().contains(LEGACY_ROOT)
+        }));
+        assert_eq!(parse_packet(&earlier).unwrap().len(), parse_packet(&now).unwrap().len());
+
+        // Written again, the file carries the current root.
+        let rewritten = compose_packet(Some(&earlier), "<rdf:Description rdf:about=\"\"/>");
+        assert!(!rewritten.contains(&format!("\"{LEGACY_ROOT}")));
+    }
+
+    #[test]
     fn packet_round_trips_through_real_parser() {
         // The file arrives with a producer's copia Description; Pan appends
         // its own block. Both must come back through the real parser, the
         // copia one untouched and typed.
-        const COPIA: &str = "https://repolex.ai/ontology/copia/";
+        const COPIA: &str = "https://subtexture.org/ontology/copia/";
         let copia_block = format!(
-            "<rdf:Description rdf:about=\"https://repolex.ai/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n\
+            "<rdf:Description rdf:about=\"https://subtexture.org/copia/Moment/abcd2345efgh\" xmlns:copia=\"{COPIA}\" xmlns:git-lex=\"https://subtexture.org/ontology/git-lex/\">\n\
                <copia:momentId>abcd2345efgh</copia:momentId>\n\
                <copia:sceneMood>calm &amp; &lt;bright&gt;</copia:sceneMood>\n\
                <copia:genSteps rdf:datatype=\"http://www.w3.org/2001/XMLSchema#integer\">12</copia:genSteps>\n\
@@ -1141,10 +1238,10 @@ pub(crate) mod tests {
         );
         let arrived = producer_packet(&copia_block);
         let quads =
-            load_packet_statements(&arrived, "https://repolex.ai/pan/Image/abc123xy", &crate::Addresses::unscoped()).unwrap();
+            load_packet_statements(&arrived, "https://subtexture.org/pan/Image/abc123xy", &crate::Addresses::unscoped()).unwrap();
         assert!(quads.len() >= 5);
         assert!(
-            quads.iter().any(|q| q.predicate.as_str() == "https://repolex.ai/ontology/git-lex/createdDate"),
+            quads.iter().any(|q| q.predicate.as_str() == "https://subtexture.org/ontology/git-lex/createdDate"),
             "a producer's git-lex:createdDate on its own subject is declared vocabulary and must load"
         );
         let steps = quads
@@ -1158,7 +1255,7 @@ pub(crate) mod tests {
         );
 
         let pan_desc = build_pan_description(&ImagePacket {
-            iri: "https://repolex.ai/pan/Image/abc123xy".into(),
+            iri: "https://subtexture.org/pan/Image/abc123xy".into(),
             created_date: "2026-09-04T01:00:00-07:00".into(),
             fields: vec![(
                 "mediaPath".into(),
@@ -1184,12 +1281,12 @@ pub(crate) mod tests {
             .find(|p| p.subject.is_none())
             .expect("root block");
         assert_eq!(
-            vals(&root.facts, "https://repolex.ai/ontology/pan/mediaPath"),
+            vals(&root.facts, "https://subtexture.org/ontology/pan/mediaPath"),
             vec!["image/2026/09/04/abc123xy.png"]
         );
         let moment = parsed
             .iter()
-            .find(|p| p.subject.as_deref() == Some("https://repolex.ai/copia/Moment/abcd2345efgh"))
+            .find(|p| p.subject.as_deref() == Some("https://subtexture.org/copia/Moment/abcd2345efgh"))
             .expect("copia Description is its own subject");
         assert_eq!(
             vals(&moment.facts, &format!("{COPIA}sceneMood")),
@@ -1216,7 +1313,7 @@ pub(crate) mod tests {
 
         // Reading the rewritten packet back skips Pan's own block: a previous
         // store's identity is not a fact about the next store's object.
-        let back = load_packet_statements(&again, "https://repolex.ai/pan/Image/next", &crate::Addresses::unscoped()).unwrap();
+        let back = load_packet_statements(&again, "https://subtexture.org/pan/Image/next", &crate::Addresses::unscoped()).unwrap();
         assert!(
             back.iter()
                 .all(|q| !q.predicate.as_str().starts_with(PAN_NS)),
@@ -1235,27 +1332,27 @@ pub(crate) mod tests {
         // on the "this file" Description, in Pan's namespace. Every other pan:
         // statement from a producer still stays out.
         let arrived = producer_packet(
-            "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://repolex.ai/ontology/pan/\">\
+            "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\
                <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-3-4&gt;</pan:relatedToId>\
                <pan:mediaPath>somewhere/else.png</pan:mediaPath>\
              </rdf:Description>",
         );
-        let image = "https://repolex.ai/pan/Image/wxyz2345";
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
         let quads = load_packet_statements(&arrived, image, &crate::Addresses::unscoped()).unwrap();
         let edge = quads
             .iter()
-            .find(|q| q.predicate.as_str() == "https://repolex.ai/ontology/pan/relatedToId")
+            .find(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/relatedToId")
             .expect("pan:relatedToId loaded");
         assert_eq!(edge.subject.to_string(), format!("<{image}>"));
         assert_eq!(
             edge.object.to_string(),
-            "<https://repolex.ai/copia/Moment/abcd2345efgh-3-4>",
+            "<https://subtexture.org/copia/Moment/abcd2345efgh-3-4>",
             "resolved to the IRI"
         );
         assert!(
             !quads
                 .iter()
-                .any(|q| q.predicate.as_str() == "https://repolex.ai/ontology/pan/mediaPath"),
+                .any(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/mediaPath"),
             "a producer's pan:mediaPath is NOT a fact about this copy and stays out"
         );
     }
@@ -1264,15 +1361,15 @@ pub(crate) mod tests {
     fn related_to_id_in_bracket_form_becomes_an_edge() {
         // The universal form is resolved the same way.
         let arrived = producer_packet(
-            "<rdf:Description rdf:about=\"\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\
+            "<rdf:Description rdf:about=\"\" xmlns:git-lex=\"https://subtexture.org/ontology/git-lex/\">\
                <git-lex:relatedToId>&lt;copia/Moment/abcd2345efgh-3-4&gt;</git-lex:relatedToId>\
              </rdf:Description>",
         );
-        let image = "https://repolex.ai/pan/Image/wxyz2345";
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
         let quads = load_packet_statements(&arrived, image, &crate::Addresses::unscoped()).unwrap();
         let edge = quads
             .iter()
-            .find(|q| q.predicate.as_str() == "https://repolex.ai/ontology/git-lex/relatedToId")
+            .find(|q| q.predicate.as_str() == "https://subtexture.org/ontology/git-lex/relatedToId")
             .expect("relatedToId loaded");
         assert_eq!(
             edge.subject.to_string(),
@@ -1281,7 +1378,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             edge.object.to_string(),
-            "<https://repolex.ai/copia/Moment/abcd2345efgh-3-4>",
+            "<https://subtexture.org/copia/Moment/abcd2345efgh-3-4>",
             "the bracket form is resolved to the IRI: an edge, not a string"
         );
         // Something that only looks like a reference stays what it was.
@@ -1292,7 +1389,7 @@ pub(crate) mod tests {
 
     #[test]
     fn malformed_packet_is_rejected() {
-        let iri = "https://repolex.ai/pan/Image/x";
+        let iri = "https://subtexture.org/pan/Image/x";
         assert!(
             load_packet_statements(&producer_packet("<rdf:Description><unclosed>"), iri, &crate::Addresses::unscoped()).is_err()
         );
@@ -1361,11 +1458,11 @@ mod legacy_tests {
     const LEGACY_SHAPE: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-    <rdf:Description rdf:about="" xmlns:copia="https://repolex.ai/ontology/copia/">
+    <rdf:Description rdf:about="" xmlns:copia="https://subtexture.org/ontology/copia/">
       <copia:caption>a wolf</copia:caption>
     </rdf:Description>
   <rdf:Description rdf:about="Sam3Region:wolf/01">
-    <rdf:type rdf:resource="https://repolex.ai/ontology/copia/Sam3Region"/>
+    <rdf:type rdf:resource="https://subtexture.org/ontology/copia/Sam3Region"/>
     <copia:regionDescriptor>wolf</copia:regionDescriptor>
     <copia:regionScore>0.91</copia:regionScore>
   </rdf:Description>
@@ -1428,7 +1525,7 @@ mod flat_block_tests {
     #[test]
     fn pan_block_is_flat_and_every_id_is_in_bracket_form() {
         let p = ImagePacket {
-            iri: "https://repolex.ai/pan/Image/abcd2345".into(),
+            iri: "https://subtexture.org/pan/Image/abcd2345".into(),
             created_date: "2026-09-05T00:00:09-07:00".into(),
             fields: vec![
                 (
@@ -1531,7 +1628,7 @@ mod flat_block_tests {
             "the file carries only the pan namespace in Pan's block: {desc}"
         );
         assert!(
-            !desc.contains("https://repolex.ai/pan/"),
+            !desc.contains("https://subtexture.org/pan/"),
             "no expanded IRI anywhere in the block: {desc}"
         );
         // Flat fields sit directly on the Description.
@@ -1554,15 +1651,15 @@ mod flat_block_tests {
     #[test]
     fn bracket_of_iri_covers_pan_and_other_kit_iris() {
         assert_eq!(
-            crate::Addresses::unscoped().bracket("https://repolex.ai/pan/Image/abc"),
+            crate::Addresses::unscoped().bracket("https://subtexture.org/pan/Image/abc"),
             "<pan/Image/abc>"
         );
         assert_eq!(
-            crate::Addresses::unscoped().bracket("https://repolex.ai/pan/Enrichment/x1"),
+            crate::Addresses::unscoped().bracket("https://subtexture.org/pan/Enrichment/x1"),
             "<pan/Enrichment/x1>"
         );
         assert_eq!(
-            crate::Addresses::unscoped().bracket("https://repolex.ai/copia/Moment/m1"),
+            crate::Addresses::unscoped().bracket("https://subtexture.org/copia/Moment/m1"),
             "<copia/Moment/m1>"
         );
         assert_eq!(crate::Addresses::unscoped().bracket("urn:other"), "urn:other");
@@ -1577,7 +1674,7 @@ mod flat_block_tests {
             return;
         };
         let desc = build_pan_description(&ImagePacket {
-            iri: "https://repolex.ai/pan/Image/abcd2345".into(),
+            iri: "https://subtexture.org/pan/Image/abcd2345".into(),
             created_date: "2026-09-05T00:00:09-07:00".into(),
             fields: vec![
                 (
@@ -1617,7 +1714,7 @@ mod flat_block_tests {
                 }],
             )],
         }, &crate::Addresses::unscoped());
-        let copia = "<rdf:Description rdf:about=\"\" xmlns:copia=\"https://repolex.ai/ontology/copia/\" xmlns:pan=\"https://repolex.ai/ontology/pan/\" xmlns:git-lex=\"https://repolex.ai/ontology/git-lex/\">\n  <copia:momentId>abcd2345efgh-1-4</copia:momentId>\n  <copia:seed>1234567890</copia:seed>\n  <git-lex:createdDate>2026-09-04T21:31:34-07:00</git-lex:createdDate>\n  <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-1-4&gt;</pan:relatedToId>\n</rdf:Description>";
+        let copia = "<rdf:Description rdf:about=\"\" xmlns:copia=\"https://subtexture.org/ontology/copia/\" xmlns:pan=\"https://subtexture.org/ontology/pan/\" xmlns:git-lex=\"https://subtexture.org/ontology/git-lex/\">\n  <copia:momentId>abcd2345efgh-1-4</copia:momentId>\n  <copia:seed>1234567890</copia:seed>\n  <git-lex:createdDate>2026-09-04T21:31:34-07:00</git-lex:createdDate>\n  <pan:relatedToId>&lt;copia/Moment/abcd2345efgh-1-4&gt;</pan:relatedToId>\n</rdf:Description>";
         let arrived = format!(
             "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n{copia}\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>"
         );

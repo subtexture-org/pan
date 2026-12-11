@@ -22,7 +22,7 @@ fn token(aud: &str) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let sub = format!("https://repolex.ai/soul/Soul/{KID}");
+    let sub = format!("https://subtexture.org/soul/Soul/{KID}");
     let h = URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"EdDSA","typ":"JWT","kid":"{KID}"}}"#));
     let c = URL_SAFE_NO_PAD.encode(format!(
         r#"{{"iss":"{sub}","sub":"{sub}","aud":"{aud}","iat":{},"exp":{},"jti":"t"}}"#,
@@ -109,7 +109,7 @@ fn the_subtexture_provider_names_the_caller_and_refuses_only_a_broken_token() {
     let good = token("subtexture");
     let (status, _, who) = get(port, "/pan/whoami", Some(&good));
     assert_eq!(status, 200);
-    assert_eq!(who["caller"], format!("https://repolex.ai/soul/Soul/{KID}"));
+    assert_eq!(who["caller"], format!("https://subtexture.org/soul/Soul/{KID}"));
     assert_eq!(get(port, "/pan/stores", Some(&good)).0, 200);
     // A token that fails its check: 401 with the standard challenge, on any
     // route, and a reason a person can act on.

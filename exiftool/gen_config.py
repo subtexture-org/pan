@@ -30,8 +30,8 @@ later printing as a string.
 import re
 import sys
 
-PAN = "https://repolex.ai/ontology/pan/"
-COPIA = "https://repolex.ai/ontology/copia/"
+PAN = "https://subtexture.org/ontology/pan/"
+COPIA = "https://subtexture.org/ontology/copia/"
 
 # The ONE exception list. Each entry names a pan property whose file shape
 # the ontology does not carry, and why:

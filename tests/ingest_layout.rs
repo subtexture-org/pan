@@ -187,7 +187,7 @@ fn the_thumbnail_struct_in_the_file_carries_the_produced_date_the_graph_has() {
     let r = store.put(&png(64, 40), Some("image/png")).unwrap();
 
     // The graph: the Thumbnail node's pan:producedDate.
-    let q = "PREFIX pan: <https://repolex.ai/ontology/pan/> SELECT ?d WHERE { ?img pan:thumbnail ?t . ?t pan:producedDate ?d }";
+    let q = "PREFIX pan: <https://subtexture.org/ontology/pan/> SELECT ?d WHERE { ?img pan:thumbnail ?t . ?t pan:producedDate ?d }";
     let mut graph_dates = Vec::new();
     if let pan::QueryResults::Solutions(sols) = store.query(q).unwrap() {
         for s in sols {

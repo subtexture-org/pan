@@ -1,10 +1,10 @@
-@prefix pan:     <https://repolex.ai/ontology/pan/> .
-@prefix subtexture: <https://repolex.ai/ontology/subtexture/> .
+@prefix pan:     <https://subtexture.org/ontology/pan/> .
+@prefix subtexture: <https://subtexture.org/ontology/subtexture/> .
 @prefix owl:     <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
 
-<https://repolex.ai/ontology/pan> a owl:Ontology ;
+<https://subtexture.org/ontology/pan> a owl:Ontology ;
     rdfs:label "Pan media store ontology" ;
     rdfs:comment "Identity, location, timing and model-derived enrichment facts Pan records for stored media." ;
     owl:versionInfo "0.4.34" .

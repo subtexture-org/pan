@@ -13,7 +13,7 @@
 //! standalone, each naming Pan's graph in its fourth column. It opens with the REFERENCE node (the same `<pan/Enrichment/id>`
 //! the image's XMP names) linking each record with `pan:item`, and every
 //! record inside is a first-class node with its own assigned id and its own
-//! `https://repolex.ai/pan/<Class>/<id>` IRI. The image links only to the
+//! `https://subtexture.org/pan/<Class>/<id>` IRI. The image links only to the
 //! reference; records are reached through it. Loading a file into the graph is therefore
 //! just parsing it; there is no translation layer anywhere.
 
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn data_file_round_trips_through_a_real_rdf_parser() {
-        let reference = "https://repolex.ai/pan/Enrichment/r7k2p9x4";
+        let reference = "https://subtexture.org/pan/Enrichment/r7k2p9x4";
         let nq = build_data_file(&crate::Addresses::unscoped(), reference, &sample()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("regions.nq");
@@ -349,7 +349,7 @@ mod tests {
         );
 
         let triples = read_data_file(&p).unwrap();
-        let region_iri = "https://repolex.ai/pan/Region/x7q2mf";
+        let region_iri = "https://subtexture.org/pan/Region/x7q2mf";
 
         assert!(
             triples.iter().any(|(s, p, o)| s == reference
@@ -368,14 +368,14 @@ mod tests {
     #[test]
     fn empty_fields_never_become_empty_facts() {
         // maskPath was supplied empty: it must be ABSENT, not "".
-        let nq = build_data_file(&crate::Addresses::unscoped(), "https://repolex.ai/pan/Enrichment/a", &sample()).unwrap();
+        let nq = build_data_file(&crate::Addresses::unscoped(), "https://subtexture.org/pan/Enrichment/a", &sample()).unwrap();
         assert!(!nq.contains("maskPath"), "empty field is omitted entirely");
     }
 
     #[test]
     fn file_and_graph_agree() {
         // The same records produce the same statements on both paths.
-        let reference = "https://repolex.ai/pan/Enrichment/r7k2p9x4";
+        let reference = "https://subtexture.org/pan/Enrichment/r7k2p9x4";
         let recs = sample();
         let quads = record_quads(&crate::Addresses::unscoped(), reference, &recs).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn reference_quads_name_model_path_and_count() {
         let r = EnrichmentRef::new("sam3", "sam3/2026/08/17/k7m2p9x4.xml", Some(15));
-        let quads = ref_quads(&crate::Addresses::unscoped(), "https://repolex.ai/pan/Image/k7m2p9x4", "regionData", &r).unwrap();
+        let quads = ref_quads(&crate::Addresses::unscoped(), "https://subtexture.org/pan/Image/k7m2p9x4", "regionData", &r).unwrap();
         let has = |local: &str, val: &str| {
             quads.iter().any(|q| {
                 q.predicate.as_str() == format!("{PAN_NS}{local}")
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn pose_reference_is_plain_and_carries_no_count() {
         let r = EnrichmentRef::new("rtmw-x-l", "image/pose/2026/09/16/abc.xml", Some(2));
-        let quads = ref_quads(&crate::Addresses::unscoped(), "https://repolex.ai/pan/Image/abcdefgh", "poseData", &r).unwrap();
+        let quads = ref_quads(&crate::Addresses::unscoped(), "https://subtexture.org/pan/Image/abcdefgh", "poseData", &r).unwrap();
         assert!(
             !quads
                 .iter()
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn caption_reference_carries_no_count() {
         let r = EnrichmentRef::new("qwen/qwen3.8-27b", "image/caption/2026/09/16/abc.xml", None);
-        let quads = ref_quads(&crate::Addresses::unscoped(), "https://repolex.ai/pan/Image/abcdefgh", "captionData", &r).unwrap();
+        let quads = ref_quads(&crate::Addresses::unscoped(), "https://subtexture.org/pan/Image/abcdefgh", "captionData", &r).unwrap();
         assert!(
             !quads
                 .iter()
