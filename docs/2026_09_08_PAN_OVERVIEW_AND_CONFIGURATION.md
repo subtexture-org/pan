@@ -24,7 +24,7 @@ Terms used below:
 ## Install
 
 ```sh
-git clone https://github.com/repolex-ai/pan.git && cd pan
+git clone https://github.com/subtexture-org/pan.git && cd pan
 cargo install --path . --locked        # installs pand and pan
 ```
 

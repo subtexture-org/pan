@@ -50,7 +50,7 @@ jobs:
           python-version: "3.12"
       - run: pip install rdflib
       - name: fetch check-kit-ontology.py from git-lex-kit-base
-        run: curl -sfL https://raw.githubusercontent.com/repolex-ai/git-lex-kit-base/main/reference/check-kit-ontology.py -o /tmp/check-kit-ontology.py
+        run: curl -sfL https://raw.githubusercontent.com/subtexture-org/git-lex-kit-base/main/reference/check-kit-ontology.py -o /tmp/check-kit-ontology.py
       - name: check ontology/pan.ttl
         # exits 1 on errors only; advisories print and pass
         run: python3 /tmp/check-kit-ontology.py ontology/pan.ttl
@@ -63,7 +63,7 @@ jobs:
       - name: fetch copia.ttl from git-lex-kit-copia main
         # The committed config does not record which copia version it was
         # generated from, so main is the reference.
-        run: curl -sfL https://raw.githubusercontent.com/repolex-ai/git-lex-kit-copia/main/ontology/copia/copia.ttl -o /tmp/copia.ttl
+        run: curl -sfL https://raw.githubusercontent.com/subtexture-org/git-lex-kit-copia/main/ontology/copia/copia.ttl -o /tmp/copia.ttl
       - name: regenerate and diff
         run: |
           python3 exiftool/gen_config.py ontology/pan.ttl /tmp/copia.ttl > /tmp/ExifTool_config
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: compare with git-lex-kit-pan main
         run: |
-          curl -sfL https://raw.githubusercontent.com/repolex-ai/git-lex-kit-pan/main/ontology/pan/pan.ttl -o /tmp/kit-pan.ttl
+          curl -sfL https://raw.githubusercontent.com/subtexture-org/git-lex-kit-pan/main/ontology/pan/pan.ttl -o /tmp/kit-pan.ttl
           if ! cmp -s ontology/pan.ttl /tmp/kit-pan.ttl; then
             echo "::error::ontology/pan.ttl differs from git-lex-kit-pan/ontology/pan/pan.ttl on main."
             echo "::error::The mirror step was skipped: copy ontology/pan.ttl to git-lex-kit-pan/ontology/pan/pan.ttl, commit and push there."
