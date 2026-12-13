@@ -1,0 +1,69 @@
+[package]
+name = "pan"
+version = "0.1.1"
+edition = "2021"
+description = "Pan — a standalone media store that speaks git-lex: stores media, describes it with a graph, searches by graph pattern AND vector similarity."
+license = "Apache-2.0"
+repository = "https://github.com/subtexture-org/pan"
+
+[lib]
+name = "pan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pan"
+path = "src/bin/pan.rs"
+
+[[bin]]
+name = "pand"
+path = "src/bin/pand.rs"
+
+[dependencies]
+# The core pair: oxigraph for the graph, usearch (below) for the vectors.
+oxigraph = { version = "0.5.6", features = ["rdf-12"] }
+# The stack's shared query preparation: a query that arrives
+# from outside is rewritten from the ontology before oxigraph sees it, so a
+# question asked with a subtexture: name finds what Pan stores under pan:.
+# spargebra is the parser oxigraph itself is built from; calamus works on its
+# parsed query and pand hands that straight to the evaluator.
+calamus = { git = "https://github.com/subtexture-org/calamus", tag = "v0.2.0", features = ["turtle"] }
+spargebra = { version = "0.4.6", features = ["sparql-12"] }
+usearch = "2.25"
+
+sha2 = "0.10"
+rand = "0.8"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+toml = "0.8"
+chrono = "0.4"
+png = "0.17"
+crc32fast = "1"
+flate2 = "1"
+base64 = "0.22"
+# Checking a caller's signed token (daemon/identity.rs): the check every
+# Subtexture daemon shares.
+tessera = { git = "https://github.com/subtexture-org/tessera", tag = "v0.2.0" }
+# Thumbnails: decode png/jpeg/webp/gif, resize, encode jpeg.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
+
+# HTTP surface: axum 0.8 + utoipa Swagger (the interface spec, shipped from commit one).
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "fs", "sync", "time"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-zstd", "cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+utoipa = { version = "5", features = ["axum_extras"] }
+utoipa-swagger-ui = { version = "9", features = ["axum"] }
+
+# Detector calls (external configured endpoints; rustls so no OpenSSL on macOS).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart", "blocking"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["io"] }
+half = "2"
+
+[dev-dependencies]
+# Signing test tokens for daemon/identity.rs.
+ed25519-dalek = "2"
+tempfile = "3"

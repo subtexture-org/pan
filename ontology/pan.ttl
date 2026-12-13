@@ -1,0 +1,871 @@
+@prefix pan:     <https://subtexture.org/ontology/pan/> .
+@prefix subtexture: <https://subtexture.org/ontology/subtexture/> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+
+<https://subtexture.org/ontology/pan> a owl:Ontology ;
+    rdfs:label "Pan media store ontology" ;
+    rdfs:comment "Identity, location, timing and model-derived enrichment facts Pan records for stored media." ;
+    owl:versionInfo "0.4.34" .
+
+pan:Node a owl:Class ;
+    rdfs:subClassOf subtexture:Thing ;
+    rdfs:label "Node" ;
+    rdfs:comment "Abstract root entity for the Pan media store; sits under subtexture:Thing." .
+
+pan:NamedGraph a owl:Class ;
+    rdfs:subClassOf subtexture:NamedGraph , subtexture:DefaultGraph ;
+    rdfs:label "NamedGraph" ;
+    rdfs:comment "The named graph every Pan fact is written into (`<pan/NamedGraph/pan>`), described in the store's unnamed graph and included in the default query view. Written by pand; never authored." .
+
+pan:owner a owl:ObjectProperty ;
+    owl:equivalentProperty subtexture:owner ;
+    rdfs:label "owner" ;
+    rdfs:comment "The Soul or entity that owns this Pan named graph; always permitted access." ;
+    rdfs:domain pan:NamedGraph ;
+    rdfs:range subtexture:Thing .
+
+pan:visibility a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:visibility ;
+    rdfs:label "visibility" ;
+    rdfs:comment "Access policy for this Pan named graph: 'private' (owner only, default when omitted), 'shared' (owner plus readableBy), or 'public'." ;
+    rdfs:domain pan:NamedGraph ;
+    rdfs:range subtexture:VisibilityValue .
+
+pan:readableBy a owl:ObjectProperty ;
+    owl:equivalentProperty subtexture:readableBy ;
+    rdfs:label "readableBy" ;
+    rdfs:comment "A Soul or squad Thing permitted to read this Pan named graph when visibility is 'shared'; multi-valued." ;
+    rdfs:domain pan:NamedGraph ;
+    rdfs:range subtexture:Thing .
+
+pan:Store a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Store" ;
+    rdfs:comment "One Pan store: the .pan directory of one soul or one bare store directory. Written by pand at open; never authored." .
+
+pan:mediaRoot a owl:DatatypeProperty ;
+    rdfs:label "media root" ;
+    rdfs:comment "Absolute directory every pan:mediaPath and pan:path in this store is relative to. Written by pand from its config; do not edit by hand." ;
+    rdfs:domain pan:Store ;
+    rdfs:range xsd:string .
+
+pan:Media a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Media" ;
+    rdfs:comment "A stored media object. Pan's facts and the producer's copia block ride in its XMP; everything it arrived with is kept. IRI <pan/Image/id> or <pan/Video/id>." .
+
+pan:Image a owl:Class ;
+    rdfs:subClassOf pan:Media ;
+    rdfs:label "Image" ;
+    rdfs:comment "Media whose bytes are a raster image. Region and pose enrichment are facts about pixels and are declared on Image, not Media." .
+
+pan:Video a owl:Class ;
+    rdfs:subClassOf pan:Media ;
+    rdfs:label "Video" ;
+    rdfs:comment "Media whose bytes are a moving picture (MP4 or MOV), with or without sound: a clip, or a film stitched from clips. IRI <pan/Video/id>." .
+
+pan:duration a owl:DatatypeProperty ;
+    rdfs:label "duration" ;
+    rdfs:comment "Running time in seconds, as the file says. pand reads it; never send it." ;
+    rdfs:domain pan:Video ;
+    rdfs:range xsd:decimal .
+
+pan:frameRate a owl:DatatypeProperty ;
+    rdfs:label "frame rate" ;
+    rdfs:comment "Frames per second, as the file says. pand reads it; never send it." ;
+    rdfs:domain pan:Video ;
+    rdfs:range xsd:decimal .
+
+pan:mediaPath a owl:DatatypeProperty ;
+    rdfs:label "media path" ;
+    rdfs:comment "Location of the bytes, relative to the store's pan:mediaRoot. Written by pand; never a guess from a naming scheme." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:mediaType a owl:DatatypeProperty ;
+    rdfs:label "media type" ;
+    rdfs:comment "MIME type of the stored bytes, e.g. image/png." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:sourceFile a owl:DatatypeProperty ;
+    rdfs:label "source file" ;
+    rdfs:comment "Path of the file this source was made from, relative to pan:mediaRoot; the source's own path when it arrived as PNG. Never an absolute path; never omitted." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:imageSha256Hash a owl:DatatypeProperty ;
+    rdfs:label "image sha256 hash" ;
+    rdfs:comment "sha256 of the whole image file except its XMP. Written by pand at ingest; not an identity and not settable by hand." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:renderRequestInformation a owl:DatatypeProperty ;
+    rdfs:label "render request information" ;
+    rdfs:comment "The generation request the file arrived carrying, verbatim: prompt, sampler, seed, checkpoint and the rest as the generator wrote them. One string; do not parse it into the graph." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:renderPrompt a owl:DatatypeProperty ;
+    rdfs:label "render prompt" ;
+    rdfs:comment "The prompt that asked for this media, as the person or agent gave it to the generator. One value; overwrite it, do not repeat the key. Not the generator's own request record: that is pan:renderRequestInformation." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:renderRequestDate a owl:DatatypeProperty ;
+    rdfs:label "render request date" ;
+    rdfs:comment "When the render of this media was asked for, RFC3339 with a zone. One value; overwrite it, do not repeat the key. Not when the file was made (pan:mediaCreatedDate) and not when it reached Pan (pan:createdDate)." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:dateTime .
+
+pan:enrichmentCompleteDate a owl:DatatypeProperty ;
+    rdfs:label "enrichment complete date" ;
+    rdfs:comment "When every configured enrichment stage had recorded a result for this object, RFC3339 local time. Absent means a stage is still owed. Written once by pand, never by hand." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:dateTime .
+
+pan:width a owl:DatatypeProperty ;
+    rdfs:label "width" ;
+    rdfs:comment "Pixel width." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:integer .
+
+pan:height a owl:DatatypeProperty ;
+    rdfs:label "height" ;
+    rdfs:comment "Pixel height." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:integer .
+
+pan:shortCaption a owl:DatatypeProperty ;
+    rdfs:label "short caption" ;
+    rdfs:comment "One sentence saying what this media shows. Written by the caption stage; do not write it by hand." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:longCaption a owl:DatatypeProperty ;
+    rdfs:label "long caption" ;
+    rdfs:comment "A detailed, literal caption of everything the media shows. The embedding is built from the image and this text together. Written by the caption stage." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
+
+pan:sceneObjects a owl:DatatypeProperty ;
+    rdfs:label "scene objects" ;
+    rdfs:comment "Every distinct physical thing visible, one value each (person, hand, hair, rock). The segmentation prompts. Repeat the value, not the key." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneCamera a owl:DatatypeProperty ;
+    rdfs:label "scene camera" ;
+    rdfs:comment "camera angle: low angle, eye level, overhead. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneFraming a owl:DatatypeProperty ;
+    rdfs:label "scene framing" ;
+    rdfs:comment "shot framing: close-up, full body, wide. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:scenePosture a owl:DatatypeProperty ;
+    rdfs:label "scene posture" ;
+    rdfs:comment "body posture: standing, hunched, seated. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneGaze a owl:DatatypeProperty ;
+    rdfs:label "scene gaze" ;
+    rdfs:comment "where the subject looks: at viewer, away, down. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneExpression a owl:DatatypeProperty ;
+    rdfs:label "scene expression" ;
+    rdfs:comment "facial expression: calm, alert, sad. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneAction a owl:DatatypeProperty ;
+    rdfs:label "scene action" ;
+    rdfs:comment "what is happening: reading, reaching, still. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneEnergy a owl:DatatypeProperty ;
+    rdfs:label "scene energy" ;
+    rdfs:comment "energy level: quiet, tense, dynamic. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneMood a owl:DatatypeProperty ;
+    rdfs:label "scene mood" ;
+    rdfs:comment "overall mood: serene, ominous, playful. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneLighting a owl:DatatypeProperty ;
+    rdfs:label "scene lighting" ;
+    rdfs:comment "lighting: soft dusk, harsh, backlit. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneStyle a owl:DatatypeProperty ;
+    rdfs:label "scene style" ;
+    rdfs:comment "visual style: painterly, photoreal, surreal. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneMedium a owl:DatatypeProperty ;
+    rdfs:label "scene medium" ;
+    rdfs:comment "medium: photo, oil, charcoal, 3D render. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneLocation a owl:DatatypeProperty ;
+    rdfs:label "scene location" ;
+    rdfs:comment "where: studio, cliffside, server room. One short phrase." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:sceneSubjectOrientation a owl:DatatypeProperty ;
+    rdfs:label "scene subject orientation" ;
+    rdfs:comment "which way the main subject's body faces the camera: front, back, side, side-front, side-back. One of those five." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:id a owl:ObjectProperty ;
+    owl:equivalentProperty subtexture:id ;
+    rdfs:label "id" ;
+    rdfs:comment "Which Thing this node IS, written <pan/Class/id>; Pan's spelling of subtexture:id. On media and on every record and reference. Never write the bare token." ;
+    rdfs:domain pan:Node ;
+    rdfs:range subtexture:Thing .
+
+pan:createdDate a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:createdDate ;
+    rdfs:label "created date" ;
+    rdfs:comment "When the Pan record was created, RFC3339 system local time; Pan's spelling of subtexture:createdDate. Not when the media was made; that is pan:mediaCreatedDate." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:dateTime .
+
+pan:updatedDate a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:updatedDate ;
+    rdfs:label "updated date" ;
+    rdfs:comment "When this record's own file was last written, RFC3339 system local time. pand writes it on every write of the file; never send it." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:dateTime .
+
+pan:mediaCreatedDate a owl:DatatypeProperty ;
+    rdfs:label "media created date" ;
+    rdfs:comment "When the media was made, as its own metadata says: a render time, a capture time. RFC3339 system local time. Absent when the file carries no such date." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:dateTime .
+
+pan:title a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:title ;
+    rdfs:label "title" ;
+    rdfs:comment "One short line naming this Thing, as a listing shows it; Pan's spelling of subtexture:title. One value; overwrite it, do not repeat the key. Not the id, and not a caption." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:description a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:description ;
+    rdfs:label "description" ;
+    rdfs:comment "A short deliberate summary a person writes; Pan's spelling of subtexture:description. One value; overwrite it, do not repeat the key." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:modelPromptPath a owl:DatatypeProperty ;
+    rdfs:label "prompt path" ;
+    rdfs:comment "The prompt file that asked for this answer, as full-caption.default.md, relative to the prompts directory. Written by pand; a changed prompt is a new file, never an edit." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:imageTechnicalScore a owl:DatatypeProperty ;
+    rdfs:label "image technical score" ;
+    rdfs:comment "How well made the image is, 0 to 100: focus, exposure, noise, artefacts. Written by the caption stage; do not set it by hand." ;
+    rdfs:domain pan:Image ;
+    rdfs:range pan:ScoreValue .
+
+pan:imageTechnicalCritique a owl:DatatypeProperty ;
+    rdfs:label "image technical critique" ;
+    rdfs:comment "One sentence saying why the technical score is what it is, naming what it saw." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:imageAestheticScore a owl:DatatypeProperty ;
+    rdfs:label "image aesthetic score" ;
+    rdfs:comment "How good the image is to look at, 0 to 100: composition, light, whether it holds attention. Written by the caption stage; do not set it by hand." ;
+    rdfs:domain pan:Image ;
+    rdfs:range pan:ScoreValue .
+
+pan:imageAestheticCritique a owl:DatatypeProperty ;
+    rdfs:label "image aesthetic critique" ;
+    rdfs:comment "One sentence saying why the aesthetic score is what it is, naming what it saw." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:imageAnatomyScore a owl:DatatypeProperty ;
+    rdfs:label "image anatomy score" ;
+    rdfs:comment "How anatomically correct the bodies are, 0 to 100, high is good: 100 has nothing wrong. Written by the caption stage; do not set it by hand." ;
+    rdfs:domain pan:Image ;
+    rdfs:range pan:ScoreValue .
+
+pan:imageAnatomyCritique a owl:DatatypeProperty ;
+    rdfs:label "image anatomy critique" ;
+    rdfs:comment "One sentence naming the anatomical defect the anatomy score is for, or saying none was seen." ;
+    rdfs:domain pan:Image ;
+    rdfs:range xsd:string .
+
+pan:ScoreValue a rdfs:Datatype ;
+    owl:onDatatype xsd:decimal ;
+    owl:withRestrictions ( [ xsd:minInclusive 0 ] [ xsd:maxInclusive 100 ] ) .
+
+pan:RatingValue a rdfs:Datatype ;
+    owl:onDatatype xsd:integer ;
+    owl:withRestrictions ( [ xsd:minInclusive 0 ] [ xsd:maxInclusive 5 ] ) .
+
+pan:rating a owl:DatatypeProperty ;
+    rdfs:label "rating" ;
+    rdfs:comment "Star rating 0 to 5 set by a person. Overwrite the value; do not repeat the key." ;
+    rdfs:domain pan:Media ;
+    rdfs:range pan:RatingValue .
+
+pan:isPicked a owl:DatatypeProperty ;
+    rdfs:label "is picked" ;
+    rdfs:comment "true when a person picked this media. Set or unset it; never write false to mean unknown." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:boolean .
+
+pan:isRejected a owl:DatatypeProperty ;
+    rdfs:label "is rejected" ;
+    rdfs:comment "true when a person rejected this media. Set or unset it; never write false to mean unknown." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:boolean .
+
+pan:MediaSet a owl:Class ;
+    rdfs:subClassOf subtexture:Set , pan:Node ;
+    rdfs:label "MediaSet" ;
+    rdfs:comment "An unordered set of Pan media of any kind (image, audio, video) a person curates; own file on disk; no ordering." .
+
+pan:ImageSet a owl:Class ;
+    rdfs:subClassOf pan:MediaSet ;
+    rdfs:label "ImageSet" ;
+    rdfs:comment "An unordered set of Pan media holding only pan:Image; its own file ImageSet/<id>.nq on disk, from which the graph is rebuilt. Do not put an ordering on it." .
+
+pan:VideoSet a owl:Class ;
+    rdfs:subClassOf pan:MediaSet ;
+    rdfs:label "VideoSet" ;
+    rdfs:comment "An unordered set of Pan media holding only pan:Video; its own file VideoSet/<id>.nq on disk, from which the graph is rebuilt. Do not put an ordering on it." .
+
+pan:AudioSet a owl:Class ;
+    rdfs:subClassOf pan:MediaSet ;
+    rdfs:label "AudioSet" ;
+    rdfs:comment "Stub: an unordered set of Pan media holding only audio; not yet implemented — no pan:Audio media class exists yet and nothing writes one." .
+
+pan:Query a owl:Class ;
+    rdfs:subClassOf subtexture:Query , pan:Node ;
+    rdfs:label "Query" ;
+    rdfs:comment "One saved read-only SPARQL query over this store. A set that links it is a smart set. Not yet written by pand." .
+
+pan:sparql a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:sparql ;
+    rdfs:label "sparql" ;
+    rdfs:comment "The query text, a SPARQL 1.1 read query with parameters unbound; Pan's spelling of subtexture:sparql. Single-valued." ;
+    rdfs:domain pan:Query ;
+    rdfs:range xsd:string .
+
+pan:service a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:service ;
+    rdfs:label "service" ;
+    rdfs:comment "Required. Which service runs this query (git-lex, pan, ravel, horae, punctum, or syrinx for federated SERVICE queries); Pan's spelling of subtexture:service." ;
+    rdfs:domain pan:Query ;
+    rdfs:range xsd:string .
+
+pan:parameter a owl:DatatypeProperty ;
+    owl:equivalentProperty subtexture:parameter ;
+    rdfs:label "parameter" ;
+    rdfs:comment "One query parameter as name[:kind][=default] (kinds: string, integer, decimal, boolean, date, dateTime, iri); multi-valued." ;
+    rdfs:domain pan:Query ;
+    rdfs:range xsd:string .
+
+pan:Instance a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Instance" ;
+    rdfs:comment "One pand deployment: its primary graph, an optional pan-ui cache graph, its storage root, its mode and its port. Written by pand at start; never authored." .
+
+pan:primaryGraph a owl:DatatypeProperty ;
+    rdfs:label "primary graph" ;
+    rdfs:comment "Endpoint URI or named graph of the primary persistent store. Do not put a file path here; that is pan:fsRoot." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:string .
+
+pan:localGraph a owl:DatatypeProperty ;
+    rdfs:label "local graph" ;
+    rdfs:comment "The pan-ui local cache graph, in memory or ephemeral, when one exists. Absent means pan-ui reads the primary graph directly." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:string .
+
+pan:fsRoot a owl:DatatypeProperty ;
+    rdfs:label "filesystem root" ;
+    rdfs:comment "Absolute storage root backing this instance: the media root when managed, the derived root when referenced. Absolute, never relative." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:string .
+
+pan:sourceFormat a owl:DatatypeProperty ;
+    rdfs:label "source format" ;
+    rdfs:comment "MIME type of managed source media, image/png in the managed mode. Do not list several; a managed store has one." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:string .
+
+pan:instanceMode a owl:DatatypeProperty ;
+    rdfs:label "instance mode" ;
+    rdfs:comment "managed (media copied into the store, PNG only) or referenced (media indexed where it lives). One of the two words, nothing else." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:string .
+
+pan:listenPort a owl:DatatypeProperty ;
+    rdfs:label "listen port" ;
+    rdfs:comment "TCP port the daemon listens on. A number, not a URL." ;
+    rdfs:domain pan:Instance ;
+    rdfs:range xsd:integer .
+
+pan:Enrichment a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Enrichment" ;
+    rdfs:comment "A reference to one stage's output file for one media object: which model, where the file is, when produced, and (pan:item) the records it holds. The image's own index of what exists for it." .
+
+pan:RegionData a owl:Class ;
+    rdfs:subClassOf pan:Enrichment ;
+    rdfs:label "Region data" ;
+    rdfs:comment "The reference to one segmentation run's file of regions; the only reference that carries a count." .
+
+pan:Region a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Region" ;
+    rdfs:comment "One segmented region: an outline around one detected thing, with the model's own word for it in pan:descriptor." .
+
+pan:Pose a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Pose" ;
+    rdfs:comment "One detected body pose: a skeleton of keypoints for one figure." .
+
+pan:Caption a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Caption" ;
+    rdfs:comment "One model's whole answer about an image, verbatim (pan:text). Several per image is normal — one per model, all kept. Re-captioning with the same model replaces that model's record." .
+
+pan:Embedding a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Embedding" ;
+    rdfs:comment "A vector embedding: which model, what dimension, where the vector file is. The vector itself is never a graph literal." .
+
+pan:Thumbnail a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Thumbnail" ;
+    rdfs:comment "A reduced-size rendition Pan generated from the media." .
+
+pan:Depth a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Depth" ;
+    rdfs:comment "One monocular depth estimate: a normalized depth map for the whole image, with the range it was normalized from." .
+
+pan:Face a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Face" ;
+    rdfs:comment "One detected face: its box, five landmarks, head orientation, confidence and identity vector. Not a person; nothing here says whose." .
+
+pan:Aesthetics a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Aesthetics" ;
+    rdfs:comment "One model's judgement of how good an image is to look at, on that model's own scale, and whether it reads as a utility image. One per judging model." .
+
+pan:TextLine a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Text line" ;
+    rdfs:comment "One line of text a recognition model read in an image: the text, how sure the model was, and where it is. A render that imitates writing yields nonsense lines; keep the confidence." .
+
+pan:Label a owl:Class ;
+    rdfs:subClassOf pan:Node ;
+    rdfs:label "Label" ;
+    rdfs:comment "One label a classifier gave an image from its own fixed list, with its confidence. A hint, not a fact about what is in the image." .
+
+pan:regionData a owl:ObjectProperty ;
+    rdfs:label "region data" ;
+    rdfs:comment "Reference to a segmentation output file holding this image's regions." ;
+    rdfs:domain pan:Image ; rdfs:range pan:RegionData .
+
+pan:poseData a owl:ObjectProperty ;
+    rdfs:label "pose data" ;
+    rdfs:comment "Reference to a pose-detection output file holding this image's poses." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:depthData a owl:ObjectProperty ;
+    rdfs:label "depth data" ;
+    rdfs:comment "Reference to a depth-estimation output file holding this image's depth map." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:faceData a owl:ObjectProperty ;
+    rdfs:label "face data" ;
+    rdfs:comment "Reference to a face-detection output file holding this image's faces; a run that found none still writes one." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:aestheticsData a owl:ObjectProperty ;
+    rdfs:label "aesthetics data" ;
+    rdfs:comment "Reference to one aesthetics model's output file holding its pan:Aesthetics record. One per model." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:textData a owl:ObjectProperty ;
+    rdfs:label "text data" ;
+    rdfs:comment "Reference to a text-recognition output file holding this image's pan:TextLine records; a run that found no text still writes one." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:labelData a owl:ObjectProperty ;
+    rdfs:label "label data" ;
+    rdfs:comment "Reference to a classifier's output file holding this image's pan:Label records." ;
+    rdfs:domain pan:Image ; rdfs:range pan:Enrichment .
+
+pan:captionData a owl:ObjectProperty ;
+    rdfs:label "caption data" ;
+    rdfs:comment "Reference to one captioning model's output file. One per model." ;
+    rdfs:domain pan:Media ; rdfs:range pan:Enrichment .
+
+pan:vectorData a owl:ObjectProperty ;
+    rdfs:label "vector data" ;
+    rdfs:comment "Reference to an embedding vector file (.npy). One per embedding model." ;
+    rdfs:domain pan:Media ; rdfs:range pan:Enrichment .
+
+pan:item a owl:ObjectProperty ;
+    rdfs:label "item" ;
+    rdfs:comment "One record this reference's file holds. Reach records through here; never link them from the image." ;
+    rdfs:domain pan:Enrichment ; rdfs:range subtexture:Thing .
+
+pan:thumbnail a owl:ObjectProperty ;
+    rdfs:label "thumbnail" ;
+    rdfs:comment "The Thumbnail Pan made of this media." ;
+    rdfs:domain pan:Media ; rdfs:range pan:Thumbnail .
+
+pan:relatedToId a owl:ObjectProperty ;
+    owl:equivalentProperty subtexture:relatedToId ;
+    rdfs:label "relatedToId" ;
+    rdfs:comment "A Thing this one relates to, written <ns/Class/id>: on media, its Moment, its set, the image it was made from; on a set, its one query. Pan's spelling of subtexture:relatedToId. Never the bare token." ;
+    rdfs:domain pan:Node ; rdfs:range subtexture:Thing .
+
+pan:enrichmentModel a owl:DatatypeProperty ;
+    rdfs:label "enrichment model" ;
+    rdfs:comment "The model that produced this record, as configured for the endpoint that ran. Data, not identity." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:precision a owl:DatatypeProperty ;
+    rdfs:label "precision" ;
+    rdfs:comment "Numeric precision the model ran at (bf16-cuda, 8-bit), as the server reported it. Data; never part of the index name." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:provider a owl:DatatypeProperty ;
+    rdfs:label "provider" ;
+    rdfs:comment "Where the model ran (salad, phala, mac), as the server reported it. Data; never part of the index name." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:producedDate a owl:DatatypeProperty ;
+    rdfs:label "produced date" ;
+    rdfs:comment "When pand wrote this record, RFC3339 in system local time." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:dateTime .
+
+pan:path a owl:DatatypeProperty ;
+    rdfs:label "path" ;
+    rdfs:comment "Location of the file this record refers to, relative to the store's pan:mediaRoot. Declared, never inferred." ;
+    rdfs:domain pan:Node ;
+    rdfs:range xsd:string .
+
+pan:modelReplyPath a owl:DatatypeProperty ;
+    rdfs:label "model reply path" ;
+    rdfs:comment "Path to the model server's own answer, saved whole beside the record, relative to pan:mediaRoot. Absent when the stage saves no such file." ;
+    rdfs:domain pan:Enrichment ;
+    rdfs:range xsd:string .
+
+pan:modelRevision a owl:DatatypeProperty ;
+    rdfs:label "model revision" ;
+    rdfs:comment "The revision of the model or request that answered, as the server reported it (3). Absent when the server reports none." ;
+    rdfs:domain pan:Enrichment ;
+    rdfs:range xsd:string .
+
+pan:providerVersion a owl:DatatypeProperty ;
+    rdfs:label "provider version" ;
+    rdfs:comment "The version of what ran the model, as the server reported it: an operating system build, a runtime. Goes with pan:provider. Absent when the server reports none." ;
+    rdfs:domain pan:Enrichment ;
+    rdfs:range xsd:string .
+
+pan:requestNouns a owl:DatatypeProperty ;
+    rdfs:label "request nouns" ;
+    rdfs:comment "The nouns Pan asked the segmenter to ground, comma-separated, exactly as sent. Includes the ones that found nothing." ;
+    rdfs:domain pan:RegionData ; rdfs:range xsd:string .
+
+pan:requestMinConfidence a owl:DatatypeProperty ;
+    rdfs:label "request minimum confidence" ;
+    rdfs:comment "The score a region had to beat to be returned. Regions below it were dropped by the node, not by Pan." ;
+    rdfs:domain pan:RegionData ; rdfs:range xsd:decimal .
+
+pan:requestPolygonVerts a owl:DatatypeProperty ;
+    rdfs:label "request polygon vertices" ;
+    rdfs:comment "How many vertices each outline was reduced to. A lower number is a coarser outline, not a different region." ;
+    rdfs:domain pan:RegionData ; rdfs:range xsd:integer .
+
+pan:count a owl:DatatypeProperty ;
+    rdfs:label "count" ;
+    rdfs:comment "How many regions the referenced segmentation file holds. Only on a RegionData reference; no other reference carries a count." ;
+    rdfs:domain pan:RegionData ;
+    rdfs:range xsd:integer .
+
+pan:descriptor a owl:DatatypeProperty ;
+    rdfs:label "descriptor" ;
+    rdfs:comment "The model's own word for the thing: on a region, the prompt it answered (person, keyboard); on a label, the label from the classifier's list (computer_monitor). Description, never identity." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:string .
+
+pan:polygon a owl:DatatypeProperty ;
+    rdfs:label "polygon" ;
+    rdfs:comment "Outline as 'x,y;x,y;…' in pixel coordinates." ;
+    rdfs:domain pan:Region ; rdfs:range xsd:string .
+
+pan:bbox a owl:DatatypeProperty ;
+    rdfs:label "bounding box" ;
+    rdfs:comment "'x1,y1,x2,y2' in pixel coordinates." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:string .
+
+pan:score a owl:DatatypeProperty ;
+    rdfs:label "score" ;
+    rdfs:comment "Model confidence, 0..1." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:decimal .
+
+pan:maskPath a owl:DatatypeProperty ;
+    rdfs:label "mask path" ;
+    rdfs:comment "Path to this region's mask image, relative to pan:mediaRoot, when the segmenter returned one." ;
+    rdfs:domain pan:Region ; rdfs:range xsd:string .
+
+pan:keypoints a owl:DatatypeProperty ;
+    rdfs:label "keypoints" ;
+    rdfs:comment "'x,y,confidence;…' triples in the model's own keypoint order." ;
+    rdfs:domain pan:Pose ; rdfs:range xsd:string .
+
+pan:overlayPath a owl:DatatypeProperty ;
+    rdfs:label "overlay path" ;
+    rdfs:comment "Path to the rendered skeleton overlay image, relative to pan:mediaRoot, when the model returned one." ;
+    rdfs:domain pan:Pose ; rdfs:range xsd:string .
+
+pan:text a owl:DatatypeProperty ;
+    rdfs:label "text" ;
+    rdfs:comment "Text exactly as the model gave it: on a caption, its whole answer, unparsed; on a text line, the line it read." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:string .
+
+pan:dim a owl:DatatypeProperty ;
+    rdfs:label "dimension" ;
+    rdfs:comment "Length of the vector." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:integer .
+
+pan:vectorPath a owl:DatatypeProperty ;
+    rdfs:label "vector path" ;
+    rdfs:comment "Path to the .npy vector file, relative to pan:mediaRoot. The searchable copy lives in the index; this file is the rebuildable source." ;
+    rdfs:domain pan:Node ; rdfs:range xsd:string .
+
+pan:depthMapPath a owl:DatatypeProperty ;
+    rdfs:label "depth map path" ;
+    rdfs:comment "Path to the 8-bit normalized depth map PNG, relative to pan:mediaRoot. 255 = nearest, 0 = farthest." ;
+    rdfs:domain pan:Depth ; rdfs:range xsd:string .
+
+pan:depthMin a owl:DatatypeProperty ;
+    rdfs:label "depth min" ;
+    rdfs:comment "Lower bound of raw model depth the map was normalized from. Needed to compare maps." ;
+    rdfs:domain pan:Depth ; rdfs:range xsd:decimal .
+
+pan:depthMax a owl:DatatypeProperty ;
+    rdfs:label "depth max" ;
+    rdfs:comment "Upper bound of raw model depth the map was normalized from. Needed to compare maps." ;
+    rdfs:domain pan:Depth ; rdfs:range xsd:decimal .
+
+pan:landmarks a owl:DatatypeProperty ;
+    rdfs:label "landmarks" ;
+    rdfs:comment "'x,y;…' five points in pixel coordinates, in the model's order: left eye, right eye, nose, mouth left, mouth right." ;
+    rdfs:domain pan:Face ; rdfs:range xsd:string .
+
+pan:headPose a owl:DatatypeProperty ;
+    rdfs:label "head pose" ;
+    rdfs:comment "'pitch,yaw,roll' in degrees, as the model reported them." ;
+    rdfs:domain pan:Face ; rdfs:range xsd:string .
+
+pan:aestheticScore a owl:DatatypeProperty ;
+    rdfs:label "aesthetic score" ;
+    rdfs:comment "How good the image is to look at, on the judging model's own scale (Apple's runs from -1 to 1). Compare only between records of one model. Not pan:imageAestheticScore, which is the caption model's 0 to 100." ;
+    rdfs:domain pan:Aesthetics ; rdfs:range xsd:decimal .
+
+pan:isUtility a owl:DatatypeProperty ;
+    rdfs:label "is utility" ;
+    rdfs:comment "true when the model took the image for one kept for its information and not its looks: a screenshot, a document, a receipt, a diagram. A fact of its own; a score of exactly 0 beside it is not a judgement." ;
+    rdfs:domain pan:Aesthetics ; rdfs:range xsd:boolean .
+
+pan:Node rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] .
+
+pan:Store rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:mediaRoot ; owl:cardinality 1 ] .
+
+pan:Media rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:mediaPath  ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:mediaType  ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:sourceFile ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:createdDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:mediaCreatedDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentCompleteDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:updatedDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:title ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:width      ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:height     ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:thumbnail  ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:modelPromptPath ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageSha256Hash ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:renderRequestInformation ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:renderPrompt ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:renderRequestDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageTechnicalScore ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageTechnicalCritique ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageAestheticScore ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageAestheticCritique ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageAnatomyScore ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:imageAnatomyCritique ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:rating     ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:isPicked   ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:isRejected ; owl:maxCardinality 1 ] .
+
+pan:Video rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:duration  ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:frameRate ; owl:maxCardinality 1 ] .
+
+pan:MediaSet rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:createdDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:updatedDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:title ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:description ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:relatedToId ; owl:onClass pan:Query ; owl:maxQualifiedCardinality 1 ] .
+
+pan:Query rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:sparql ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:service ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:createdDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:updatedDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:title ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:description ; owl:maxCardinality 1 ] .
+
+pan:Instance rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:fsRoot       ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:instanceMode ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:listenPort   ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:primaryGraph ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:localGraph   ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:sourceFormat ; owl:maxCardinality 1 ] .
+
+pan:Enrichment rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:path       ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:modelReplyPath  ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:modelRevision   ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:providerVersion ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] .
+
+pan:RegionData rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:count      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:requestNouns ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:requestMinConfidence ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:requestPolygonVerts ; owl:maxCardinality 1 ] .
+
+pan:Region rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:descriptor ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:polygon    ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:bbox       ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:score      ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:maskPath   ; owl:maxCardinality 1 ] .
+
+pan:Pose rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel       ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate  ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:keypoints   ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:overlayPath ; owl:maxCardinality 1 ] .
+
+pan:Caption rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:modelPromptPath ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:text       ; owl:cardinality 1 ] .
+
+pan:Embedding rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:dim        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:vectorPath ; owl:cardinality 1 ] .
+
+pan:Thumbnail rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:path       ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:width      ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:height     ; owl:cardinality 1 ] .
+
+pan:Depth rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:depthMapPath ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:depthMin     ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:depthMax     ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:width        ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:height       ; owl:maxCardinality 1 ] .
+
+pan:Face rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:bbox         ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:score        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:landmarks    ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:headPose     ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:vectorPath   ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:dim          ; owl:cardinality 1 ] .
+
+pan:Aesthetics rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel          ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate   ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:aestheticScore ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:isUtility      ; owl:maxCardinality 1 ] .
+
+pan:TextLine rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:text         ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:score        ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:bbox         ; owl:maxCardinality 1 ] .
+
+pan:Label rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:id ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:enrichmentModel        ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:producedDate ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:descriptor   ; owl:cardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:score        ; owl:cardinality 1 ] .
+
+pan:NamedGraph rdfs:subClassOf
+    [ a owl:Restriction ; owl:onProperty pan:owner      ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:visibility ; owl:maxCardinality 1 ] .

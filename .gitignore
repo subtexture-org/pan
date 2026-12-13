@@ -1,0 +1,6 @@
+/target
+# A Pan store is runtime data, never tracked — including a dev store in-repo.
+/.pan
+*.usearch
+.DS_Store
+__pycache__/

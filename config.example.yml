@@ -1,0 +1,78 @@
+# pand — the Pan daemon. One per machine; this file is its whole configuration.
+# Copy to ~/.config/pan/config.yml and edit. pand refuses to start on a key
+# it does not know, so a mistyped line is an error at start and never a
+# setting that is silently ignored.
+
+# Stores. A soul repo keeps its store at <repo>/.pan; list the repo or the
+# .pan folder. A plain directory is its own store.
+stores:
+  - ~/.pan
+default: ~/.pan
+
+# Optional. Keeps big media off the system drive: every store's media goes
+# under this folder. Without it each store keeps its media inside itself.
+# media_volume: /path/to/a/large/disk/pan
+
+port: 7401
+
+models:
+  caption:
+    url: http://127.0.0.1:1215/percept/vlm
+    # THE NAME, as the server wants it on the wire; it is sent as written.
+    # Pan's own label for the model, used in the graph, in file names and in
+    # the log, is the part after the last slash, lowercased, with anything
+    # that is not a letter or digit turned into a dash:
+    # `qwen/qwen3.8-27b` is labelled `qwen3-8-27b`.
+    model: qwen3-8-27b
+    # THE PROMPT. REQUIRED, and it names the file. Prompts live in one flat
+    # folder, ~/.config/pan/prompts/. A name ending .default.md is one Pan
+    # ships and rewrites when it ships a new version; every other name is
+    # yours and Pan never writes it. To change a prompt, copy it under a name
+    # of your own and put that name here. pand refuses to start without this
+    # line.
+    prompt: full-caption.default.md
+    # Sent verbatim in the provider's request body; Pan has no opinion about
+    # what is in here. Optional.
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+      max_tokens: 1024
+    # Optional. pand finds for itself how many requests to keep open at this
+    # address, by watching how fast answers come back, and takes one away
+    # when the address answers 429 or 503. Without it the stage sends one
+    # request, saves the answer, and sends the next.
+    adaptive: true
+    enabled: true
+  embed:
+    url: http://127.0.0.1:1215/percept/embed
+    model: qwen3-vl-embedding-2b
+    enabled: true
+  pose:
+    url: http://127.0.0.1:1215/percept/pose
+    model: rtmw-x-l
+    enabled: true
+  depth:
+    url: http://127.0.0.1:1215/percept/depth
+    model: depth-anything-v2-base
+    enabled: true
+  # Faces: every face in the image with its box, five landmarks, head pose and
+  # an identity vector (InsightFace buffalo_l). The
+  # model name is also the face index's name.
+  face:
+    url: http://127.0.0.1:1215/percept/face
+    model: buffalo-l
+    enabled: true
+  segment:
+    url: http://127.0.0.1:1215/percept/segment
+    model: sam3
+    # Nouns this stage asks for on EVERY image, on top of whatever the caption
+    # model listed. Without them, a photograph of people whose caption never
+    # said "person" comes back with no person region. Optional; omit for the
+    # caption's nouns alone.
+    always: person, face
+    # What the segmentation node is told besides the image. The node's own
+    # defaults are 0.4 and 16; Pan sends these so the numbers that shaped a
+    # result are recorded with it.
+    min_confidence: 0.4
+    polygon_verts: 16
+    enabled: true

@@ -1,0 +1,35 @@
+{
+  "purpose": "One synthetic picture saved three ways, for the image-hash tests: the hash covers every block of a PNG except its XMP, so the three files must hash three different ways.",
+  "fixtures": [
+    {
+      "fixture": "rgb8",
+      "file": "rgb8.png",
+      "dimensions": [
+        64,
+        48
+      ],
+      "on_disk_mode": "RGB",
+      "note": "8-bit RGB; the common case"
+    },
+    {
+      "fixture": "rgba8",
+      "file": "rgba8.png",
+      "dimensions": [
+        64,
+        48
+      ],
+      "on_disk_mode": "RGBA",
+      "note": "8-bit RGBA with varied alpha; the RGB samples match rgb8"
+    },
+    {
+      "fixture": "rgb16",
+      "file": "rgb16.png",
+      "dimensions": [
+        64,
+        48
+      ],
+      "on_disk_mode": "RGB",
+      "note": "16-bit RGB; each sample shifted right by 8 gives the rgb8 value"
+    }
+  ]
+}
