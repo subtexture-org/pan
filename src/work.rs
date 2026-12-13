@@ -12,7 +12,8 @@
 //! costs microseconds.
 
 use oxigraph::model::{Quad, Term};
-use std::collections::{HashMap, HashSet};
+use chrono::{DateTime, FixedOffset};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::config::PAN_NS;
 use crate::PendingItem;
@@ -81,6 +82,11 @@ pub struct WorkIndex {
     has_long_caption: HashSet<String>,
     /// Images with a `pan:thumbnail`, for the counts only.
     thumbnails: HashSet<String>,
+    /// Each image's `pan:updatedDate`, in date order then IRI, for the
+    /// changes feed: (instant, IRI) and, by IRI, the instant and the
+    /// literal as written.
+    updated: BTreeSet<(DateTime<FixedOffset>, String)>,
+    updated_at: HashMap<String, (DateTime<FixedOffset>, String)>,
 }
 
 /// The order: `created_date` descending, then IRI ascending.
@@ -173,6 +179,40 @@ impl WorkIndex {
         self.has_scene_objects.remove(iri);
         self.has_long_caption.remove(iri);
         self.thumbnails.remove(iri);
+        if let Some((at, _)) = self.updated_at.remove(iri) {
+            self.updated.remove(&(at, iri.to_string()));
+        }
+    }
+
+    /// Record an image's `pan:updatedDate`, replacing the one it had. An
+    /// IRI the list does not hold as an image, or a date that does not
+    /// parse, is ignored.
+    pub fn set_updated(&mut self, iri: &str, literal: &str) {
+        if !self.known.contains(iri) {
+            return;
+        }
+        let Ok(at) = DateTime::parse_from_rfc3339(literal) else {
+            return;
+        };
+        if let Some((old, _)) = self.updated_at.remove(iri) {
+            self.updated.remove(&(old, iri.to_string()));
+        }
+        self.updated.insert((at, iri.to_string()));
+        self.updated_at.insert(iri.to_string(), (at, literal.to_string()));
+    }
+
+    /// The images updated at or after `since`, oldest first and then by
+    /// IRI, each with its `pan:updatedDate` as written. Only the matching
+    /// rows are visited.
+    pub fn updated_since(&self, since: DateTime<FixedOffset>) -> Vec<(String, String)> {
+        self.updated
+            .range((since, String::new())..)
+            .filter_map(|(_, iri)| {
+                self.updated_at
+                    .get(iri)
+                    .map(|(_, lit)| (iri.clone(), lit.clone()))
+            })
+            .collect()
     }
 
     pub fn mark_thumbnail(&mut self, iri: &str) {
@@ -241,7 +281,7 @@ impl WorkIndex {
             }
             let Some(local) = p(q) else { continue };
             match local.as_str() {
-                "mediaPath" | "mediaType" | "createdDate" => {
+                "mediaPath" | "mediaType" | "createdDate" | "updatedDate" => {
                     if let Some(v) = lit(q) {
                         fields.entry(s).or_default().insert(local, v);
                     }
@@ -281,6 +321,11 @@ impl WorkIndex {
                     media_path: path.clone(),
                     media_type: ty.clone(),
                 });
+            }
+        }
+        for (s, f) in &fields {
+            if let Some(u) = f.get("updatedDate") {
+                self.set_updated(s, u);
             }
         }
         for (s, local, node) in refs {
@@ -448,6 +493,30 @@ mod tests {
         w.remove_image(&iri("aaa"));
         let c = w.counts();
         assert_eq!((c.images, c.embeddings, c.captions, c.thumbnails), (2, 1, 0, 0));
+    }
+
+    #[test]
+    fn the_changes_feed_is_in_date_order_from_the_floor() {
+        let mut w = WorkIndex::default();
+        for id in ["aaa", "bbb", "ccc"] {
+            w.add_image(row("2026-09-01T00:00:00-07:00", id));
+        }
+        let iri = |id: &str| format!("https://subtexture.org/pan/Image/{id}");
+        w.set_updated(&iri("aaa"), "2026-09-03T00:00:00-07:00");
+        w.set_updated(&iri("bbb"), "2026-09-02T00:00:00-07:00");
+        // The same instant in another zone sorts with it, then by IRI.
+        w.set_updated(&iri("ccc"), "2026-09-02T07:00:00+00:00");
+        // Not an image the list holds: ignored.
+        w.set_updated(&iri("zzz"), "2026-09-09T00:00:00-07:00");
+        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap();
+        let ids = |v: Vec<(String, String)>| v.into_iter().map(|(i, _)| crate::bare_id(&i)).collect::<Vec<_>>();
+        assert_eq!(ids(w.updated_since(at("2026-09-01T00:00:00-07:00"))), ["bbb", "ccc", "aaa"]);
+        assert_eq!(ids(w.updated_since(at("2026-09-02T00:00:01-07:00"))), ["aaa"]);
+        // A new date replaces the old one; a removed image leaves the feed.
+        w.set_updated(&iri("bbb"), "2026-09-04T00:00:00-07:00");
+        w.remove_image(&iri("aaa"));
+        let v = w.updated_since(at("2026-09-02T00:00:01-07:00"));
+        assert_eq!(v, [(iri("bbb"), "2026-09-04T00:00:00-07:00".to_string())]);
     }
 
     #[test]

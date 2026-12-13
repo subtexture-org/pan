@@ -2609,6 +2609,9 @@ impl Pan {
             .iter()
             .map(|s| get(s, "s"))
             .collect();
+        for s in rows("SELECT ?s ?u WHERE { ?s a pan:Image ; pan:updatedDate ?u }")? {
+            w.set_updated(&get(&s, "s"), &get(&s, "u"));
+        }
         for s in rows("SELECT DISTINCT ?s WHERE { ?s pan:thumbnail ?t }")? {
             w.mark_thumbnail(&get(&s, "s"));
         }
@@ -4555,7 +4558,13 @@ impl Pan {
             }
             let stamp = at.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
             t.insert(self.quad(subject, "updatedDate", &stamp).as_ref());
-            t.commit().context("commit updatedDate")
+            t.commit().context("commit updatedDate")?;
+            // Before the touch leaves `pending_touch`, so a snapshot taken
+            // meanwhile is never later than a date the feed lacks.
+            if let Some(w) = locked(&self.work).as_mut() {
+                w.set_updated(subject.as_str(), &stamp);
+            }
+            Ok(())
         })();
         crate::locked(&self.pending_touch).remove(&seq);
         r
@@ -4580,20 +4589,42 @@ impl Pan {
             }
         }
         let snapshot = snapshot.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-        let filter = match since {
-            Some(c) => format!(
-                "FILTER(xsd:dateTime(?u) >= xsd:dateTime(\"{}\"))",
-                c.replace('"', "")
-            ),
-            None => String::new(),
-        };
+        if let Some(c) = since {
+            // From the work list: only the images changed since are read,
+            // not every date in the store.
+            let floor = chrono::DateTime::parse_from_rfc3339(c).expect("checked above");
+            let rows = self.with_work(|w| w.updated_since(floor))?;
+            let mut out = Vec::with_capacity(rows.len());
+            for (iri, updated_date) in rows {
+                let subject = NamedNode::new(iri.as_str()).map_err(|e| anyhow!("image IRI {iri}: {e}"))?;
+                let lit = |local: &str| -> Option<String> {
+                    self.store
+                        .quads_for_pattern(
+                            Some((&subject).into()),
+                            Some(pan_iri(local).as_ref()),
+                            None,
+                            Some(self.addr.graph().as_ref()),
+                        )
+                        .next()
+                        .and_then(|q| q.ok())
+                        .map(|q| term_str(&q.object))
+                };
+                out.push(ChangedImage {
+                    rating: lit("rating").and_then(|v| v.parse().ok()).unwrap_or(0),
+                    is_picked: lit("isPicked").as_deref() == Some("true"),
+                    is_rejected: lit("isRejected").as_deref() == Some("true"),
+                    iri,
+                    updated_date,
+                });
+            }
+            return Ok((snapshot, out));
+        }
         let q = format!(
             "SELECT ?s ?u ?r ?p ?j WHERE {{
                ?s a pan:Image ; pan:updatedDate ?u .
                OPTIONAL {{ ?s pan:rating ?r }}
                OPTIONAL {{ ?s pan:isPicked ?p }}
                OPTIONAL {{ ?s pan:isRejected ?j }}
-               {filter}
              }} ORDER BY xsd:dateTime(?u) ?s"
         );
         let mut out = Vec::new();
