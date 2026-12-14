@@ -4080,7 +4080,7 @@ impl Pan {
                 "{}
                  SELECT DISTINCT ?s WHERE {{
                    {where_clause}
-                   ?s a pan:Image .
+                   {{ ?s a pan:Image }} UNION {{ ?s a pan:Video }}
                  }}",
                 self.prefix_prologue()
             );
@@ -4138,6 +4138,12 @@ impl Pan {
             }
         }
         Ok(hits)
+    }
+
+    /// Whether an index of this name exists, on disk or in memory.
+    pub fn has_index(&self, index_name: &str) -> Result<bool> {
+        validate_index_name(index_name)?;
+        Ok(self.index_handle(index_name)?.is_some())
     }
 
     /// The stored vector of one image in one index, read from the index.
