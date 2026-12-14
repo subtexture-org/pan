@@ -1566,6 +1566,9 @@ mod flat_block_tests {
                     produced_date: "2026-09-05T10:02:40-07:00".into(),
                     model_reply_path: None,
                     request: None,
+                    revision: None,
+                    provider: None,
+                    provider_version: None,
                 }],
             )],
         };
@@ -1711,6 +1714,9 @@ mod flat_block_tests {
                     produced_date: "2026-09-05T10:02:40-07:00".into(),
                     model_reply_path: None,
                     request: None,
+                    revision: None,
+                    provider: None,
+                    provider_version: None,
                 }],
             )],
         }, &crate::Addresses::unscoped());

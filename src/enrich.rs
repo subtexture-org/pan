@@ -91,6 +91,11 @@ pub struct EnrichmentRef {
     /// What Pan asked the segmentation node for. Only a regionData reference
     /// has one: the other stages send the image and nothing to record.
     pub request: Option<SegmentRequest>,
+    /// `pan:modelRevision`, `pan:provider`, `pan:providerVersion`: as the
+    /// server reported them. Absent when it reported none.
+    pub revision: Option<String>,
+    pub provider: Option<String>,
+    pub provider_version: Option<String>,
 }
 
 /// The segmentation call Pan made, kept with its answer. A noun that
@@ -114,7 +119,20 @@ impl EnrichmentRef {
             produced_date: now_local(),
             model_reply_path: None,
             request: None,
+            revision: None,
+            provider: None,
+            provider_version: None,
         }
+    }
+
+    /// Name the model's revision, where it ran and the version of what ran
+    /// it. Blank values are left out.
+    pub fn with_provenance(mut self, revision: Option<&str>, provider: Option<&str>, provider_version: Option<&str>) -> Self {
+        let keep = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        self.revision = keep(revision);
+        self.provider = keep(provider);
+        self.provider_version = keep(provider_version);
+        self
     }
 
     /// Record the segmentation call this reference's regions came from.
@@ -252,6 +270,11 @@ pub fn ref_quads(addr: &Addresses, image_iri: &str, ref_local: &str, r: &Enrichm
     }
     if let Some(reply) = &r.model_reply_path {
         quads.push(pan_quad(addr, &node, "modelReplyPath", reply)?);
+    }
+    for (local, v) in [("modelRevision", &r.revision), ("provider", &r.provider), ("providerVersion", &r.provider_version)] {
+        if let Some(v) = v {
+            quads.push(pan_quad(addr, &node, local, v)?);
+        }
     }
     if let Some(req) = &r.request {
         quads.push(pan_quad(addr, &node, "requestNouns", &req.nouns)?);

@@ -52,6 +52,7 @@ pub mod layout;
 pub mod npy;
 pub mod pngchunk;
 pub mod signals;
+pub mod text;
 pub mod thumbnail;
 pub mod trash;
 pub mod wire;
@@ -2783,6 +2784,7 @@ impl Pan {
             "poseData",
             depth::REF_LOCAL,
             face::REF_LOCAL,
+            text::REF_LOCAL,
         ] {
             let mut models: Vec<String> = Vec::new();
             for (pred, values) in &facts {
@@ -2958,6 +2960,12 @@ pub struct RecordFile<'a> {
     pub model_reply: Option<&'a str>,
     /// What Pan asked the segmentation node for, kept with its answer.
     pub request: Option<&'a enrich::SegmentRequest>,
+    /// The model's revision, where it ran, and the version of what ran it,
+    /// as the server reported them: pan:modelRevision, pan:provider and
+    /// pan:providerVersion on the reference.
+    pub revision: Option<&'a str>,
+    pub provider: Option<&'a str>,
+    pub provider_version: Option<&'a str>,
 }
 
 impl<'a> RecordFile<'a> {
@@ -2968,6 +2976,13 @@ impl<'a> RecordFile<'a> {
 
     pub fn with_request(mut self, request: &'a enrich::SegmentRequest) -> Self {
         self.request = Some(request);
+        self
+    }
+
+    pub fn with_provenance(mut self, revision: Option<&'a str>, provider: Option<&'a str>, provider_version: Option<&'a str>) -> Self {
+        self.revision = revision;
+        self.provider = provider;
+        self.provider_version = provider_version;
         self
     }
 }
@@ -3024,6 +3039,9 @@ impl Pan {
         let RecordFile {
             model_reply,
             request,
+            revision,
+            provider,
+            provider_version,
         } = file;
         let Some(subject) = self.subject_for(id)? else {
             return Err(anyhow!("id not found: {id}"));
@@ -3046,6 +3064,7 @@ impl Pan {
         if let Some(req) = request {
             r = r.with_request(req.clone());
         }
+        r = r.with_provenance(revision, provider, provider_version);
         write_atomic(&abs, enrich::build_data_file(&self.addr, &r.iri(&self.addr), records)?.as_bytes())
             .with_context(|| format!("write {}", abs.display()))?;
         let mut quads = enrich::ref_quads(&self.addr, subject.as_str(), ref_local, &r)?;
@@ -3475,6 +3494,7 @@ impl Pan {
             "regionData",
             "depthData",
             face::REF_LOCAL,
+            text::REF_LOCAL,
         ];
         // Face vectors sit in their index under the FACE's id, not the
         // image's.
@@ -3628,6 +3648,7 @@ impl Pan {
             "poseData",
             depth::REF_LOCAL,
             face::REF_LOCAL,
+            text::REF_LOCAL,
         ];
         if !refs.contains(&ref_local) {
             return Err(anyhow!(
@@ -5401,6 +5422,9 @@ impl Pan {
                             // from the image's packet: it is not a fact about
                             // the picture.
                             request: None,
+                            revision: None,
+                            provider: None,
+                            provider_version: None,
                         });
                     }
                 }

@@ -54,6 +54,8 @@ pub const STAGE_FACE_PRIMARY: &str = "face-primary";
 /// The main face's expression, from the face route asked with
 /// `affect=true` (Iris 0d7e6b3 or later).
 pub const STAGE_AFFECT: &str = "face-affect";
+/// Every line of text in the image, from the OCR route.
+pub const STAGE_TEXT: &str = crate::text::STAGE;
 
 /// Which graph link a stage's completion is read from: the data REFERENCE
 /// (`pan:regionData`, …), not a record (records hang off the reference via `pan:item`). A run that
@@ -70,6 +72,7 @@ pub fn link_for(stage: &str) -> Option<&'static str> {
         STAGE_SEGMENT => Some("regionData"),
         STAGE_DEPTH => Some(crate::depth::REF_LOCAL),
         STAGE_FACE => Some(crate::face::REF_LOCAL),
+        STAGE_TEXT => Some(crate::text::REF_LOCAL),
         _ => None,
     }
 }
@@ -134,7 +137,7 @@ fn model_of(d: &Daemon, stage: &str) -> Result<String> {
 }
 
 /// Every stage, in the order a pass runs them.
-pub const STAGES: [&str; 11] = [
+pub const STAGES: [&str; 12] = [
     STAGE_EMBED,
     STAGE_DINO,
     STAGE_CAPTION,
@@ -146,6 +149,7 @@ pub const STAGES: [&str; 11] = [
     STAGE_GEO,
     STAGE_FACE_PRIMARY,
     STAGE_AFFECT,
+    STAGE_TEXT,
 ];
 
 /// Run the ladder forever: ONE independent loop per enabled stage, plus one
@@ -632,7 +636,7 @@ async fn run_one(
     // that comes back (`wire.rs`). Embed keeps the
     // stored bytes so every vector is one recipe; caption makes its own copy.
     let (bytes, media_type): (Vec<u8>, &str) =
-        if matches!(stage, STAGE_POSE | STAGE_SEGMENT | STAGE_DEPTH | STAGE_FACE | STAGE_AFFECT) {
+        if matches!(stage, STAGE_POSE | STAGE_SEGMENT | STAGE_DEPTH | STAGE_FACE | STAGE_AFFECT | STAGE_TEXT) {
             let w = tokio::task::spawn_blocking(move || crate::wire::percept_copy(&bytes)).await??;
             (w.bytes, w.media_type)
         } else {
@@ -965,6 +969,20 @@ async fn run_one(
                 s.pan.write_face(&id, &model, &answer, &raw).map(|_| ())
             })
             .await??;
+        }
+        STAGE_TEXT => {
+            // Every line, or none: an empty list is a finding and lands as a
+            // reference with no records. An answer with no list at all is
+            // the node failing; the image stays pending.
+            d.counters
+                .model_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (answer, raw) = d.client.text(t, &bytes, media_type, meter).await?;
+            let s = store.clone();
+            let id = item.id.clone();
+            let model = ep.label();
+            tokio::task::spawn_blocking(move || s.pan.write_text(&id, &model, &answer, &raw).map(|_| ()))
+                .await??;
         }
         STAGE_COLOR => {
             let (s, id, seg) = (store.clone(), item.id.clone(), model_of(d, STAGE_SEGMENT)?);
