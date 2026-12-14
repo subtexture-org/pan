@@ -484,6 +484,30 @@ impl ModelClient {
         Ok((parsed, v))
     }
 
+    /// `ocr` (Apple Vision text recognition through Iris): image → every
+    /// line with its text, confidence and box. The parsed answer and the raw
+    /// body come back together: `crate::text` reads the first and saves the
+    /// second whole.
+    pub async fn text(
+        &self,
+        t: &Target,
+        bytes: &[u8],
+        media_type: &str,
+        meter: &Meter,
+    ) -> std::result::Result<(crate::text::TextAnswer, serde_json::Value), CallError> {
+        let form = Form::new().part(
+            "image",
+            Self::image_part(bytes, media_type).map_err(|e| CallError::Terminal(e.to_string()))?,
+        );
+        let v = self.post(t, form, bytes.len() as u64, meter).await?;
+        let parsed: crate::text::TextAnswer = serde_json::from_value(v.clone())
+            .map_err(|e| CallError::Transient(format!("text shape: {e}")))?;
+        if parsed.lines.is_none() {
+            return Err(CallError::Transient("text: node answered without a lines list".into()));
+        }
+        Ok((parsed, v))
+    }
+
     /// The same face route asked to read expressions (`affect=true`, Iris
     /// 0d7e6b3 or later): each face gains an `affect` object and
     /// the answer names `affect_model`. The answer comes back whole; the
