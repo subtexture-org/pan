@@ -951,12 +951,26 @@ pub fn affect_vector(answer: &serde_json::Value) -> Result<Option<(Vec<f32>, ser
     if let Some(o) = kept.as_object_mut() {
         o.remove("features");
     }
+    // Every face the server read, not only the main one: its box, score
+    // and reading, without the 1280 features (only the main face's go
+    // into the vector). Kept so a later reader needs no second call.
+    let every_face: Vec<serde_json::Value> = faces
+        .iter()
+        .map(|f| {
+            let mut reading = f.get("affect").cloned().unwrap_or(serde_json::Value::Null);
+            if let Some(o) = reading.as_object_mut() {
+                o.remove("features");
+            }
+            serde_json::json!({ "bbox": f.get("bbox"), "score": f.get("score"), "affect": reading })
+        })
+        .collect();
     let summary = serde_json::json!({
         "affect_model": answer.get("affect_model"),
         "face_index": i,
         "faces": faces.len(),
         "bbox": faces[i].get("bbox"),
         "affect": kept,
+        "every_face": every_face,
         "layout": "1280 features, valence, arousal, anger, contempt, disgust, fear, happiness, neutral, sadness, surprise",
     });
     Ok(Some((v, summary)))
@@ -1090,6 +1104,11 @@ mod tests {
         assert_eq!(v[1280 + 2 + 4], 0.2, "happiness is fifth");
         assert_eq!(summary["face_index"], 1);
         assert!(summary["affect"].get("features").is_none(), "features are in the vector, not the summary");
+        let every = summary["every_face"].as_array().unwrap();
+        assert_eq!(every.len(), 2, "the other face is kept too");
+        assert_eq!(every[0]["affect"]["valence"], 9);
+        assert_eq!(every[1]["affect"]["arousal"], -0.25);
+        assert!(every.iter().all(|f| f["affect"].get("features").is_none()), "no features in the reply file");
 
         let none = serde_json::json!({ "faces": [ { "bbox": [0, 0, 1, 1], "score": 0.9 } ] });
         assert!(affect_vector(&none).unwrap().is_none(), "a face too small to read");
