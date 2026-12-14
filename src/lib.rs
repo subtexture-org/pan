@@ -2576,8 +2576,9 @@ impl Pan {
         };
         let get = |s: &QuerySolution, v: &str| s.get(v).map(term_str).unwrap_or_default();
         let mut images = Vec::new();
+        // Images and videos. Each stage is handed only its own kind.
         for s in rows(
-            "SELECT ?s ?path ?type ?d WHERE { ?s a pan:Image ; pan:mediaPath ?path ; pan:mediaType ?type ; pan:createdDate ?d }",
+            "SELECT ?s ?c ?path ?type ?d WHERE { ?s a ?c ; pan:mediaPath ?path ; pan:mediaType ?type ; pan:createdDate ?d . FILTER(?c IN (pan:Image, pan:Video)) }",
         )? {
             let iri = get(&s, "s");
             images.push(work::ImageRow {
@@ -2586,6 +2587,7 @@ impl Pan {
                 iri,
                 media_path: get(&s, "path"),
                 media_type: get(&s, "type"),
+                video: get(&s, "c") == format!("{PAN_NS}Video"),
             });
         }
         w.add_images(images);

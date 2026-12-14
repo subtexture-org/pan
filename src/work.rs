@@ -39,6 +39,9 @@ pub enum Gate {
     /// A stage that reads other stages' records waits until every one of
     /// these (reference property, model) pairs has run on the image.
     After(Vec<(String, String)>),
+    /// A stage for videos: it is handed videos only, with nothing to wait
+    /// for. Every other gate hands out images only.
+    Videos,
 }
 
 impl Gate {
@@ -64,6 +67,8 @@ pub struct ImageRow {
     pub id: String,
     pub media_path: String,
     pub media_type: String,
+    /// A pan:Video, not a pan:Image. Only a video stage is handed one.
+    pub video: bool,
 }
 
 #[derive(Default, Debug)]
@@ -87,6 +92,9 @@ pub struct WorkIndex {
     /// literal as written.
     updated: BTreeSet<(DateTime<FixedOffset>, String)>,
     updated_at: HashMap<String, (DateTime<FixedOffset>, String)>,
+    /// The rows that are videos, so counts and the changes feed stay
+    /// about images.
+    videos: HashSet<String>,
 }
 
 /// The order: `created_date` descending, then IRI ascending.
@@ -107,6 +115,9 @@ impl WorkIndex {
         if !self.known.insert(row.iri.clone()) {
             return;
         }
+        if row.video {
+            self.videos.insert(row.iri.clone());
+        }
         let at = self
             .images
             .binary_search_by(|r| order(r, &row))
@@ -122,6 +133,7 @@ impl WorkIndex {
             .into_iter()
             .filter(|r| self.known.insert(r.iri.clone()))
             .collect();
+        self.videos.extend(fresh.iter().filter(|r| r.video).map(|r| r.iri.clone()));
         fresh.sort_by(order);
         if self.images.is_empty() {
             self.images = fresh;
@@ -179,6 +191,7 @@ impl WorkIndex {
         self.has_scene_objects.remove(iri);
         self.has_long_caption.remove(iri);
         self.thumbnails.remove(iri);
+        self.videos.remove(iri);
         if let Some((at, _)) = self.updated_at.remove(iri) {
             self.updated.remove(&(at, iri.to_string()));
         }
@@ -188,7 +201,7 @@ impl WorkIndex {
     /// IRI the list does not hold as an image, or a date that does not
     /// parse, is ignored.
     pub fn set_updated(&mut self, iri: &str, literal: &str) {
-        if !self.known.contains(iri) {
+        if !self.known.contains(iri) || self.videos.contains(iri) {
             return;
         }
         let Ok(at) = DateTime::parse_from_rfc3339(literal) else {
@@ -224,18 +237,19 @@ impl WorkIndex {
     /// are the numbers `pand status` and `/pan/health` report; asking the
     /// graph for them costs seconds on a large store.
     pub fn counts(&self) -> crate::StoreCounts {
-        let with = |set: &HashSet<String>| set.iter().filter(|i| self.known.contains(*i)).count() as u64;
+        let image = |i: &str| self.known.contains(i) && !self.videos.contains(i);
+        let with = |set: &HashSet<String>| set.iter().filter(|i| image(i)).count() as u64;
         let by_ref = |ref_local: &str| -> u64 {
             let mut any: HashSet<&str> = HashSet::new();
             for ((r, _), set) in &self.done {
                 if r == ref_local {
-                    any.extend(set.iter().map(String::as_str).filter(|i| self.known.contains(*i)));
+                    any.extend(set.iter().map(String::as_str).filter(|i| image(i)));
                 }
             }
             any.len() as u64
         };
         crate::StoreCounts {
-            images: self.images.len() as u64,
+            images: (self.images.len() - self.videos.len()) as u64,
             thumbnails: with(&self.thumbnails),
             captions: by_ref("captionData"),
             embeddings: by_ref("vectorData"),
@@ -267,17 +281,27 @@ impl WorkIndex {
             _ => None,
         };
         // Pass one: what each subject says about itself.
+        // Images and videos: both are rows; `is_video` says which.
         let mut is_image: HashSet<String> = HashSet::new();
+        let mut is_video: HashSet<String> = HashSet::new();
         let mut fields: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut refs: Vec<(String, String, String)> = Vec::new();
         let mut models: HashMap<String, String> = HashMap::new();
         for q in quads {
             let s = subj(q);
-            if q.predicate.as_str() == crate::RDF_TYPE
-                && iri_obj(q).as_deref() == Some(&format!("{PAN_NS}Image"))
-            {
-                is_image.insert(s.clone());
-                continue;
+            if q.predicate.as_str() == crate::RDF_TYPE {
+                match iri_obj(q).as_deref().and_then(|o| o.strip_prefix(PAN_NS)) {
+                    Some("Image") => {
+                        is_image.insert(s.clone());
+                        continue;
+                    }
+                    Some("Video") => {
+                        is_video.insert(s.clone());
+                        is_image.insert(s.clone());
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             let Some(local) = p(q) else { continue };
             match local.as_str() {
@@ -320,6 +344,7 @@ impl WorkIndex {
                     iri: s.clone(),
                     media_path: path.clone(),
                     media_type: ty.clone(),
+                    video: is_video.contains(&s),
                 });
             }
         }
@@ -367,10 +392,14 @@ impl WorkIndex {
             Gate::After(need) => need.iter().map(|k| self.done.get(k)).collect(),
             _ => Vec::new(),
         };
+        let want_videos = matches!(gate, Gate::Videos);
         let mut out = Vec::new();
         for r in &self.images {
             if out.len() >= limit {
                 break;
+            }
+            if r.video != want_videos {
+                continue;
             }
             if let Some(floor) = since {
                 if r.created_date.as_str() < floor {
@@ -384,7 +413,7 @@ impl WorkIndex {
             let gated = match &gate {
                 Gate::SceneObjects => !self.has_scene_objects.contains(&r.iri),
                 Gate::LongCaption => !self.has_long_caption.contains(&r.iri),
-                Gate::None => false,
+                Gate::None | Gate::Videos => false,
                 Gate::After(_) => !after.iter().all(|d| d.is_some_and(|d| d.contains(&r.iri))),
             };
             if gated {
@@ -417,7 +446,7 @@ impl WorkIndex {
             if out.len() >= limit {
                 break;
             }
-            if self.complete.contains(&r.iri) {
+            if r.video || self.complete.contains(&r.iri) {
                 continue;
             }
             if sets.iter().all(|s| s.is_some_and(|s| s.contains(&r.iri))) {
@@ -439,6 +468,7 @@ mod tests {
             id: id.into(),
             media_path: format!("image/img/source/{id}.png"),
             media_type: "image/png".into(),
+            video: false,
         }
     }
 
@@ -517,6 +547,24 @@ mod tests {
         w.remove_image(&iri("aaa"));
         let v = w.updated_since(at("2026-09-02T00:00:01-07:00"));
         assert_eq!(v, [(iri("bbb"), "2026-09-04T00:00:00-07:00".to_string())]);
+    }
+
+    #[test]
+    fn videos_go_only_to_a_video_stage_and_stay_out_of_image_counts() {
+        let mut w = WorkIndex::default();
+        w.add_image(row("2026-09-01T00:00:00-07:00", "img"));
+        w.add_images(vec![ImageRow { video: true, media_type: "video/mp4".into(), ..row("2026-09-02T00:00:00-07:00", "vid") }]);
+        let ids = |w: &WorkIndex, g: Gate| w.pending_gated("vectorData", "m", g, 10, None).into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(ids(&w, Gate::None), ["img"], "an image stage never sees a video");
+        assert_eq!(ids(&w, Gate::Videos), ["vid"], "a video stage sees only videos");
+        let iri = |id: &str| format!("https://subtexture.org/pan/Image/{id}");
+        w.mark_done("vectorData", "m", &iri("vid"));
+        w.set_updated(&iri("vid"), "2026-09-03T00:00:00-07:00");
+        let c = w.counts();
+        assert_eq!((c.images, c.embeddings), (1, 0));
+        assert!(w.updated_since(DateTime::parse_from_rfc3339("2026-09-01T00:00:00-07:00").unwrap()).is_empty());
+        assert!(w.complete_candidates(&[("vectorData".into(), "m".into())], 10).is_empty());
+        assert!(ids(&w, Gate::Videos).is_empty(), "done is done for a video too");
     }
 
     #[test]

@@ -484,6 +484,29 @@ impl ModelClient {
         Ok((parsed, v))
     }
 
+    /// `video-embed`: a whole video → one vector for it (Iris
+    /// `/percept/video-embed`). The answer comes back whole; the stage keeps
+    /// all of it but the vector beside the record. 422 is a file the server
+    /// cannot decode, a terminal refusal like any other.
+    pub async fn video_embed(
+        &self,
+        t: &Target,
+        bytes: &[u8],
+        media_type: &str,
+        meter: &Meter,
+    ) -> std::result::Result<serde_json::Value, CallError> {
+        let ext = media_type.strip_prefix("video/").filter(|e| !e.is_empty()).unwrap_or("mp4");
+        let part = Part::bytes(bytes.to_vec())
+            .file_name(format!("video.{ext}"))
+            .mime_str(media_type)
+            .map_err(|e| CallError::Terminal(format!("multipart mime: {e}")))?;
+        let v = self.post(t, Form::new().part("video", part), bytes.len() as u64, meter).await?;
+        if v.get("vector").and_then(|x| x.as_array()).is_none_or(|a| a.is_empty()) {
+            return Err(CallError::Transient("video-embed: answer has no vector".into()));
+        }
+        Ok(v)
+    }
+
     /// The same face route asked to read expressions (`affect=true`, Iris
     /// 0d7e6b3 or later): each face gains an `affect` object and
     /// the answer names `affect_model`. The answer comes back whole; the
