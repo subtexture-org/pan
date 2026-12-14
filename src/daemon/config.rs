@@ -476,7 +476,7 @@ impl DaemonConfig {
         // The stages pand runs. A block under any other name would be
         // read and then never run, so it is refused here: a stage that goes
         // quiet is worse than a pand that will not start.
-        const STAGES: [&str; 12] = super::stages::STAGES;
+        const STAGES: [&str; 13] = super::stages::STAGES;
         for stage in models.keys() {
             if stage == "sam3" {
                 return Err(anyhow!(

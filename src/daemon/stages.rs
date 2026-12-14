@@ -56,6 +56,10 @@ pub const STAGE_FACE_PRIMARY: &str = "face-primary";
 pub const STAGE_AFFECT: &str = "face-affect";
 /// Every line of text in the image, from the OCR route.
 pub const STAGE_TEXT: &str = crate::text::STAGE;
+/// One vector per video, in the same space as the image embedding but in
+/// an index of its own (named by its model), so image searches and their
+/// callers never meet a video.
+pub const STAGE_VIDEO: &str = "video-embed";
 
 /// Which graph link a stage's completion is read from: the data REFERENCE
 /// (`pan:regionData`, …), not a record (records hang off the reference via `pan:item`). A run that
@@ -64,7 +68,7 @@ pub const STAGE_TEXT: &str = crate::text::STAGE;
 /// would be handed back every pass forever.
 pub fn link_for(stage: &str) -> Option<&'static str> {
     match stage {
-        STAGE_EMBED | STAGE_DINO | STAGE_COLOR | STAGE_GEO | STAGE_FACE_PRIMARY | STAGE_AFFECT => {
+        STAGE_EMBED | STAGE_DINO | STAGE_COLOR | STAGE_GEO | STAGE_FACE_PRIMARY | STAGE_AFFECT | STAGE_VIDEO => {
             Some("vectorData")
         }
         STAGE_CAPTION => Some("captionData"),
@@ -123,6 +127,7 @@ pub fn gate_for(stage: &str, link: &str, cfg: &super::config::DaemonConfig) -> c
     }
     match stage {
         STAGE_DINO => crate::work::Gate::None,
+        STAGE_VIDEO => crate::work::Gate::Videos,
         _ => crate::work::Gate::for_ref(link),
     }
 }
@@ -137,7 +142,7 @@ fn model_of(d: &Daemon, stage: &str) -> Result<String> {
 }
 
 /// Every stage, in the order a pass runs them.
-pub const STAGES: [&str; 12] = [
+pub const STAGES: [&str; 13] = [
     STAGE_EMBED,
     STAGE_DINO,
     STAGE_CAPTION,
@@ -150,6 +155,7 @@ pub const STAGES: [&str; 12] = [
     STAGE_FACE_PRIMARY,
     STAGE_AFFECT,
     STAGE_TEXT,
+    STAGE_VIDEO,
 ];
 
 /// Run the ladder forever: ONE independent loop per enabled stage, plus one
@@ -982,6 +988,34 @@ async fn run_one(
             let id = item.id.clone();
             let model = ep.label();
             tokio::task::spawn_blocking(move || s.pan.write_text(&id, &model, &answer, &raw).map(|_| ()))
+                .await??;
+        }
+        STAGE_VIDEO => {
+            d.counters
+                .model_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let answer = d.client.video_embed(t, &bytes, media_type, meter).await?;
+            let v: Vec<f32> = answer["vector"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect())
+                .unwrap_or_default();
+            if let Some(dim) = answer.get("dim").and_then(|x| x.as_u64()) {
+                if dim as usize != v.len() {
+                    return Err(CallError::Transient(format!("video-embed: dim says {dim}, vector has {}", v.len())).into());
+                }
+            }
+            // Everything the server said but the vector, kept beside the
+            // record: frames, frame times, duration, truncated, and so on.
+            let mut details = serde_json::Map::new();
+            if let Some(o) = answer.as_object() {
+                for (k, x) in o {
+                    if k != "vector" {
+                        details.insert(k.clone(), x.clone());
+                    }
+                }
+            }
+            let (s, id, model) = (store.clone(), item.id.clone(), ep.label());
+            tokio::task::spawn_blocking(move || s.pan.write_embedding(&id, &model, &model, &v, &details).map(|_| ()))
                 .await??;
         }
         STAGE_COLOR => {

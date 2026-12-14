@@ -254,8 +254,8 @@ pub struct SearchBody {
     /// The store to search. Absent: the store holding `like`, else the default.
     #[serde(default, alias = "soul")]
     pub store: Option<String>,
-    /// SPARQL group patterns constraining `?s`, the image: run first, then
-    /// `?s a pan:Image`; `pan:`, `copia:` and `git-lex:` are declared. Empty:
+    /// SPARQL group patterns constraining `?s`, the image or video: run
+    /// first, then `?s a pan:Image` (or `pan:Video`); `pan:`, `copia:` and `git-lex:` are declared. Empty:
     /// no graph pass, nearest over the whole index.
     #[serde(default)]
     pub r#where: String,
@@ -271,8 +271,14 @@ pub struct SearchBody {
     pub text: Option<String>,
     /// How many hits; default 10.
     pub k: Option<usize>,
-    /// Index (embedding model) name; default the configured embed model.
+    /// Index (embedding model) name; default the configured embed model,
+    /// or for `kind: video` the configured video-embed model.
     pub index: Option<String>,
+    /// What to find: `image` (default), `video`, or `any`. Videos have an
+    /// index of their own in the same space as the image embedding; `any`
+    /// searches both and merges the hits by score.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1793,38 +1799,80 @@ async fn search(
         }
         _ => store_named(&d, body.store.as_deref(), Need::Read)?,
     };
-    let index = body
-        .index
-        .clone()
-        .unwrap_or_else(|| default_index(&d, &store));
+    let video_index = || -> Result<String, ApiError> {
+        d.cfg.models.get(stages::STAGE_VIDEO).map(|m| m.label()).ok_or_else(|| {
+            ApiError::new(StatusCode::BAD_REQUEST, "no video-embed stage is configured, so there is no video index".into())
+        })
+    };
+    // The indexes to search, in the order a `like` id's own vector is
+    // looked for.
+    let indexes: Vec<String> = match body.kind.as_deref().unwrap_or("image") {
+        "image" => vec![body.index.clone().unwrap_or_else(|| default_index(&d, &store))],
+        "video" => vec![match body.index.clone() {
+            Some(ix) => ix,
+            None => video_index()?,
+        }],
+        "any" => {
+            if body.index.is_some() {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "kind any searches the image and the video index; leave index out".into(),
+                ));
+            }
+            vec![default_index(&d, &store), video_index()?]
+        }
+        other => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                format!("kind must be image, video or any, not {other}"),
+            ))
+        }
+    };
     let k = body.k.unwrap_or(10);
     let vector: Vec<f32> = if let Some(v) = body.vector {
         v
     } else if let Some(id) = &like_id {
         let s = store.clone();
-        let (id2, ix) = (id.clone(), index.clone());
-        tokio::task::spawn_blocking(move || s.pan.stored_vector(&id2, &ix))
-            .await
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(map_err)?
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::NOT_FOUND,
-                    format!(
-                        "{} has no vector in index {index} yet",
-                        body.like.as_deref().unwrap_or("")
-                    ),
-                )
-            })?
+        let (id2, ixs) = (id.clone(), indexes.clone());
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<f32>>> {
+            for ix in &ixs {
+                if let Some(v) = s.pan.stored_vector(&id2, ix)? {
+                    return Ok(Some(v));
+                }
+            }
+            Ok(None)
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(map_err)?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                format!("{} has no vector in index {} yet", body.like.as_deref().unwrap_or(""), indexes.join(" or ")),
+            )
+        })?
     } else {
         embed_text(&d, &store, body.text.as_deref().unwrap_or("")).await?
     };
     let where_clause = body.r#where;
     let s = store.clone();
     let hits = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Hit>> {
-        let hits = s
-            .pan
-            .search(&where_clause, &vector, k, &index, like_id.as_deref())?;
+        // One search per index; the spaces are the same, so the scores
+        // compare and the best k of all of them are the answer.
+        let mut hits = Vec::new();
+        for index in &indexes {
+            // Searching both, an index with no vectors yet (no video
+            // embedded so far) has nothing to add; asked for alone, it is
+            // the error it always was.
+            if indexes.len() > 1 && !s.pan.has_index(index)? {
+                continue;
+            }
+            hits.extend(s.pan.search(&where_clause, &vector, k, index, like_id.as_deref())?);
+        }
+        if indexes.len() > 1 {
+            hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+            hits.truncate(k);
+        }
         let mut out = Vec::with_capacity(hits.len());
         for h in hits {
             let iri = s
