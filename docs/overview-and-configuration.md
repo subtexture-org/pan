@@ -85,7 +85,8 @@ command uses the default store. `<pan/Video/id>` works wherever
 
 `pan query` runs stored queries, which are documents kept by git-lex. It
 must be run inside a git-lex soul repository, and it fetches the query from
-`gitlexd` (at `GITLEXD_URL`, default `http://127.0.0.1:7880`). It runs only
+`gitlexd` (at `GITLEXD_URL`, else the `gitlex` port in the `[ports]` table of
+`~/.config/subtexture/config.toml`, else `http://127.0.0.1:7401`). It runs only
 queries whose service is `pan`. On a standalone install, use `pan sparql`.
 
 ## Stores

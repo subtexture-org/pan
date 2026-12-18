@@ -154,11 +154,35 @@ fn soul_names() -> Result<(String, String)> {
     }
 }
 
+/// Where gitlexd answers: `GITLEXD_URL` if set, else `gitlex` (or
+/// `git-lex`) in the machine's shared `[ports]` table, else its default port.
+fn gitlexd_url() -> Result<String> {
+    if let Ok(url) = std::env::var("GITLEXD_URL") {
+        if !url.trim().is_empty() {
+            return Ok(url);
+        }
+    }
+    let mut port = None;
+    if let Ok(paths) = tessera::SubtexturePaths::from_env() {
+        let file = paths.global_config_file();
+        for key in ["gitlex", "git-lex"] {
+            if let Some(p) = pan::daemon::config::shared_port(&file, key)? {
+                port = Some(p);
+                break;
+            }
+        }
+    }
+    Ok(format!("http://127.0.0.1:{}", port.unwrap_or(GITLEXD_DEFAULT_PORT)))
+}
+
+/// gitlexd's compiled default port.
+const GITLEXD_DEFAULT_PORT: u16 = 7401;
+
 /// `pan query ['<id>' [name=value …]]`: fetch a stored query from gitlexd,
 /// with its parameters put in, and run it here if it is a Pan query.
 fn stored_query(c: &reqwest::blocking::Client, base: &str, rest: &[String]) -> Result<()> {
     let (squad, username) = soul_names()?;
-    let gitlexd = std::env::var("GITLEXD_URL").unwrap_or_else(|_| "http://127.0.0.1:7880".to_string());
+    let gitlexd = gitlexd_url()?;
     let soul = format!("{gitlexd}/git-lex/{squad}/{username}/query");
     let token = own_token();
     let send = |r: reqwest::blocking::RequestBuilder| match &token {
