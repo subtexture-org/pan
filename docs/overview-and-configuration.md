@@ -245,24 +245,24 @@ stores:                                  # every store this daemon serves
   - /home/me/photos-store
 default: ~/.pan                          # where `pan put <file>` lands when no store is named
 media_volume: /mnt/media/pan             # optional
-port: 7401
+port: 7403
 backfill_since: "2026-09-07T04:15:45-07:00"   # optional
 log_keep_days: 30
 trash_keep_days: 30
 models:
   caption:
-    url: http://127.0.0.1:1215/percept/vlm
+    url: http://127.0.0.1:7406/percept/vlm
     model: qwen3-8-27b
     prompt: full-caption.default.md
     extra_body:
       max_tokens: 1024
     adaptive: true
-  embed:   { url: http://127.0.0.1:1215/percept/embed, model: qwen3-vl-embedding-2b }
-  pose:    { url: http://127.0.0.1:1215/percept/pose, model: rtmw-x-l }
-  segment: { url: http://127.0.0.1:1215/percept/segment, model: sam3, always: "person, face", enabled: false }
+  embed:   { url: http://127.0.0.1:7406/percept/embed, model: qwen3-vl-embedding-2b }
+  pose:    { url: http://127.0.0.1:7406/percept/pose, model: rtmw-x-l }
+  segment: { url: http://127.0.0.1:7406/percept/segment, model: sam3, always: "person, face", enabled: false }
 ```
 
-A missing config file means one store at `~/.pan`, port 7401 and no model
+A missing config file means one store at `~/.pan`, port 7403 and no model
 stages. A key `pand` does not know stops it at start. `pand` listens on
 `127.0.0.1` only.
 
@@ -273,7 +273,7 @@ Top-level keys:
 | `stores` | `[~/.pan]` | The store folders. A leading `~/` is expanded. |
 | `default` | the first store listed | The store that takes a request naming no store. Written as one of the `stores` entries, or as the store's `org/name`. |
 | `media_volume` | none | A folder for every store's media: the media root becomes `<media_volume>/<org>/<store>/pan`. Without it each store keeps its media in its own `_ignore/media`. |
-| `port` | `7401` | The HTTP port. |
+| `port` | `7403` | The HTTP port. On a Subtexture machine `pan` in the `[ports]` table of `~/.config/subtexture/config.toml` comes first. |
 | `models` | none | One block per stage, described below. |
 | `backfill_since` | none | An RFC3339 date. Images created before it are never sent to a stage. Without it every image is. |
 | `log_keep_days` | `30` | Days of model-call log files kept. Older files are removed at start and once a day. `0` is refused. |
@@ -381,7 +381,7 @@ current local day. The line holds what happened, never what was sent or
 said: no image bytes, no answer text.
 
 ```json
-{"time":"2026-09-16T10:42:07.318-07:00","store":"mysquad/alice","id":"abcd2345","stage":"caption","model":"qwen3-8-27b","url":"http://127.0.0.1:1215/percept/vlm","request_bytes":812344,"status":200,"latency_ms":9412,"response_bytes":3120,"outcome":"recorded","error":null,"finish_reason":"stop","prompt_tokens":1800,"completion_tokens":240}
+{"time":"2026-09-16T10:42:07.318-07:00","store":"mysquad/alice","id":"abcd2345","stage":"caption","model":"qwen3-8-27b","url":"http://127.0.0.1:7406/percept/vlm","request_bytes":812344,"status":200,"latency_ms":9412,"response_bytes":3120,"outcome":"recorded","error":null,"finish_reason":"stop","prompt_tokens":1800,"completion_tokens":240}
 ```
 
 - `status` is the HTTP status, or null when no answer came back at all.
@@ -639,7 +639,7 @@ A trash folder holds `trashed.json` (what it was, when, who), `statements.nq`
 
 ## The HTTP API
 
-Every route begins `/pan`. `http://127.0.0.1:7401/pan/swagger-ui` is the
+Every route begins `/pan`. `http://127.0.0.1:7403/pan/swagger-ui` is the
 interactive reference, and `/pan/api-docs/openapi.json` the OpenAPI
 document. A route with `{org}/{store}` names one store. A route with
 `/media/{id}` takes a bare id or the bracket form, and `pand` finds the

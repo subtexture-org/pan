@@ -24,7 +24,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_PORT: u16 = 7401;
+pub const DEFAULT_PORT: u16 = 7403;
 pub const DEFAULT_BIND: &str = "127.0.0.1";
 
 /// A configured model endpoint for one stage. `url` is where pand posts the
@@ -422,8 +422,20 @@ impl DaemonConfig {
 
     pub fn load() -> Result<Self> {
         let mut cfg = Self::load_from(&config_file())?;
-        // The shared registry's Pan stores, after the ones the file lists.
         if let Ok(paths) = tessera::SubtexturePaths::from_env() {
+            // The machine's shared port table comes before Pan's own file,
+            // so one edit there moves every daemon together.
+            if let Some(port) = shared_port(&paths.global_config_file(), "pan")? {
+                if port != cfg.port && cfg.port != DEFAULT_PORT {
+                    eprintln!(
+                        "pand: port {} in the Pan config is overridden by [ports] pan = {port} in {}",
+                        cfg.port,
+                        paths.global_config_file().display()
+                    );
+                }
+                cfg.port = port;
+            }
+            // The shared registry's Pan stores, after the ones the file lists.
             for store in registered_stores(&paths.stores_registry_file()) {
                 let listed = |p: &PathBuf| p.canonicalize().ok() == store.canonicalize().ok();
                 if !cfg.stores.iter().any(listed) {
@@ -609,6 +621,29 @@ impl DaemonConfig {
     }
 }
 
+/// One service's port from the `[ports]` table of the machine's shared
+/// Subtexture config. No file, no table or no key is `None`: the caller falls
+/// back to its own setting. A key that is there but not a port is an error,
+/// never a silent fallback to another port.
+pub fn shared_port(path: &Path, service: &str) -> Result<Option<u16>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(anyhow!("cannot read {}: {e}", path.display())),
+    };
+    let table: toml::Table =
+        toml::from_str(&text).with_context(|| format!("{} is not valid TOML", path.display()))?;
+    let Some(value) = table.get("ports").and_then(|p| p.get(service)) else {
+        return Ok(None);
+    };
+    value
+        .as_integer()
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| *n != 0)
+        .map(Some)
+        .ok_or_else(|| anyhow!("[ports] {service} in {} is not a port: {value}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +690,22 @@ mod tests {
         std::fs::write(&p, "prot = 7402\n").unwrap();
         let why = format!("{:#}", DaemonConfig::load_from(&p).unwrap_err());
         assert!(why.contains("prot"), "{why}");
+    }
+
+    #[test]
+    fn the_shared_port_table_names_the_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("config.toml");
+        assert_eq!(shared_port(&f, "pan").unwrap(), None);
+        std::fs::write(&f, "auth_mode = \"permissive\"\n").unwrap();
+        assert_eq!(shared_port(&f, "pan").unwrap(), None);
+        std::fs::write(&f, "[ports]\ngitlex = 7401\npan = 7403\n").unwrap();
+        assert_eq!(shared_port(&f, "pan").unwrap(), Some(7403));
+        assert_eq!(shared_port(&f, "iris").unwrap(), None);
+        std::fs::write(&f, "[ports]\npan = \"7403\"\n").unwrap();
+        assert!(shared_port(&f, "pan").is_err());
+        std::fs::write(&f, "[ports]\npan = 70000\n").unwrap();
+        assert!(shared_port(&f, "pan").is_err());
     }
 
     #[test]

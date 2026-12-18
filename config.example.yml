@@ -13,11 +13,11 @@ default: ~/.pan
 # under this folder. Without it each store keeps its media inside itself.
 # media_volume: /path/to/a/large/disk/pan
 
-port: 7401
+port: 7403
 
 models:
   caption:
-    url: http://127.0.0.1:1215/percept/vlm
+    url: http://127.0.0.1:7406/percept/vlm
     # THE NAME, as the server wants it on the wire; it is sent as written.
     # Pan's own label for the model, used in the graph, in file names and in
     # the log, is the part after the last slash, lowercased, with anything
@@ -44,26 +44,26 @@ models:
     adaptive: true
     enabled: true
   embed:
-    url: http://127.0.0.1:1215/percept/embed
+    url: http://127.0.0.1:7406/percept/embed
     model: qwen3-vl-embedding-2b
     enabled: true
   pose:
-    url: http://127.0.0.1:1215/percept/pose
+    url: http://127.0.0.1:7406/percept/pose
     model: rtmw-x-l
     enabled: true
   depth:
-    url: http://127.0.0.1:1215/percept/depth
+    url: http://127.0.0.1:7406/percept/depth
     model: depth-anything-v2-base
     enabled: true
   # Faces: every face in the image with its box, five landmarks, head pose and
   # an identity vector (InsightFace buffalo_l). The
   # model name is also the face index's name.
   face:
-    url: http://127.0.0.1:1215/percept/face
+    url: http://127.0.0.1:7406/percept/face
     model: buffalo-l
     enabled: true
   segment:
-    url: http://127.0.0.1:1215/percept/segment
+    url: http://127.0.0.1:7406/percept/segment
     model: sam3
     # Nouns this stage asks for on EVERY image, on top of whatever the caption
     # model listed. Without them, a photograph of people whose caption never

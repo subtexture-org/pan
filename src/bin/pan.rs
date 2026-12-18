@@ -116,7 +116,7 @@ fn usage() -> ! {
                images only.\n\n\
          FROM AN ID TO THE FILE\n  \
            pan info '<pan/Image/k7m2p9x4>'    every fact about it, from any store\n  \
-           curl -o out.png http://127.0.0.1:7401/pan/media/k7m2p9x4\n      \
+           curl -o out.png http://127.0.0.1:7403/pan/media/k7m2p9x4\n      \
                The file itself; …/pan/media/<id>/thumbnail for a small one.\n      \
                pand finds the store. pan:mediaPath is relative to a folder\n      \
                only pand knows: fetch through pand, do not look on disk.\n\n\

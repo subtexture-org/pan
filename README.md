@@ -10,7 +10,7 @@ and by graph pattern in one request.
 Pan is two programs built from one crate:
 
 - **`pand`** is the daemon. One runs per machine. It is the only program that
-  reads and writes a store, and it serves an HTTP API on port 7401.
+  reads and writes a store, and it serves an HTTP API on port 7403.
 - **`pan`** is the command line. It talks to `pand` over HTTP and never
   touches a store's files.
 
@@ -56,7 +56,7 @@ nothing. `pand` refuses to start on a key it does not know, so a mistyped
 line is an error and never a setting that is silently ignored.
 
 The example file turns on every model stage and points them at
-`http://127.0.0.1:1215`. If you have no model server, delete the `models:`
+`http://127.0.0.1:7406`. If you have no model server, delete the `models:`
 block or set `enabled: false` on each stage.
 
 A short configuration:
@@ -65,13 +65,13 @@ A short configuration:
 stores:
   - ~/.pan                    # a folder; it is created on first start
 default: ~/.pan               # where `pan put <file>` lands when no store is named
-port: 7401
+port: 7403
 models:                       # optional; leave out to call no models
   embed:
-    url: http://127.0.0.1:1215/percept/embed
+    url: http://127.0.0.1:7406/percept/embed
     model: qwen3-vl-embedding-2b
   pose:
-    url: http://127.0.0.1:1215/percept/pose
+    url: http://127.0.0.1:7406/percept/pose
     model: rtmw-x-l
     enabled: false            # declared, but not called
 ```
@@ -127,11 +127,11 @@ pan imageset show '<pan/ImageSet/portraits>'
 pan sparql 'SELECT ?s ?r WHERE { ?s pan:rating ?r . FILTER(?r >= 4) }'
 
 # Fetch the file or its thumbnail
-curl -o out.png   http://127.0.0.1:7401/pan/media/k7m2p9x4
-curl -o thumb.jpg http://127.0.0.1:7401/pan/media/k7m2p9x4/thumbnail
+curl -o out.png   http://127.0.0.1:7403/pan/media/k7m2p9x4
+curl -o thumb.jpg http://127.0.0.1:7403/pan/media/k7m2p9x4/thumbnail
 
 # Interactive API documentation
-open http://127.0.0.1:7401/pan/swagger-ui
+open http://127.0.0.1:7403/pan/swagger-ui
 ```
 
 An id such as `<pan/Image/k7m2p9x4>` is the short form of the image's IRI.
@@ -182,7 +182,7 @@ posts images to it.
   and answer for each are specified in
   [docs/perception-contract.md](docs/perception-contract.md).
   Any server that implements that document works. The example configuration
-  assumes one such server at `http://127.0.0.1:1215`; Iris, a companion
+  assumes one such server at `http://127.0.0.1:7406`; Iris, a companion
   model router, is one implementation.
 
 Pan stores and serves media without any model server. With no `models:`
