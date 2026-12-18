@@ -20,6 +20,9 @@ pub use super::config::Target;
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(900);
 
+/// Marks a refusal of pand itself (401, 403), so the stage holds.
+pub const CALLER_REFUSED: &str = "caller refused";
+
 #[derive(Debug)]
 pub enum CallError {
     /// Retry later: the server is down, full, or timed out.
@@ -112,6 +115,9 @@ struct SegmentResponse {
 #[derive(Clone)]
 pub struct ModelClient {
     client: reqwest::Client,
+    /// pand's own token, sent to model servers on this machine that have
+    /// no `auth` of their own in the config.
+    token: std::sync::Arc<super::service_token::ServiceToken>,
 }
 
 impl ModelClient {
@@ -121,6 +127,7 @@ impl ModelClient {
                 .timeout(CALL_TIMEOUT)
                 .build()
                 .expect("reqwest client"),
+            token: std::sync::Arc::new(super::service_token::ServiceToken::pand()),
         }
     }
 
@@ -137,12 +144,33 @@ impl ModelClient {
             .map_err(|e| anyhow!("multipart mime: {e}"))
     }
 
-    fn request(&self, t: &Target) -> reqwest::RequestBuilder {
+    /// The request, with the endpoint's own `auth` if the config gives one,
+    /// else pand's service token for a server on this machine. Also the
+    /// service token sent, if any, so a 401 can let it go.
+    async fn request(&self, t: &Target) -> (reqwest::RequestBuilder, Option<String>) {
         let mut req = self.client.post(&t.url);
         if let Some(a) = &t.auth {
-            req = req.header(reqwest::header::AUTHORIZATION, a);
+            return (req.header(reqwest::header::AUTHORIZATION, a), None);
         }
-        req
+        if !super::service_token::on_this_machine(&t.url) {
+            return (req, None);
+        }
+        // Minting runs git-lex, so it stays off the async threads.
+        let token = self.token.clone();
+        let tok = tokio::task::spawn_blocking(move || token.get()).await.ok().flatten();
+        if let Some(tok) = &tok {
+            req = req.bearer_auth(tok);
+        }
+        (req, tok)
+    }
+
+    /// A 401 on a call that carried pand's token: mint a fresh one next time.
+    fn note_refusal(&self, sent: Option<&str>, r: &std::result::Result<serde_json::Value, CallError>) {
+        if let (Some(tok), Err(CallError::Transient(m))) = (sent, r) {
+            if m.contains(&format!("401 Unauthorized {CALLER_REFUSED}")) {
+                self.token.refused(Some(tok));
+            }
+        }
     }
 
     /// `request_bytes` is the payload size the caller knows (image + text);
@@ -158,7 +186,8 @@ impl ModelClient {
     ) -> std::result::Result<serde_json::Value, CallError> {
         let url = &t.url;
         let start = Instant::now();
-        let resp = self.request(t).multipart(form).send().await.map_err(|e| {
+        let (req, sent) = self.request(t).await;
+        let resp = req.multipart(form).send().await.map_err(|e| {
             meter.set(CallMeta {
                 url: url.clone(),
                 status: None,
@@ -169,7 +198,9 @@ impl ModelClient {
             });
             CallError::Transient(format!("{url}: {e}"))
         })?;
-        self.finish(url, resp, start, request_bytes, meter).await
+        let r = self.finish(url, resp, start, request_bytes, meter).await;
+        self.note_refusal(sent.as_deref(), &r);
+        r
     }
 
     /// `POST` a JSON body. Used where the server forwards Pan's bytes to a
@@ -185,7 +216,8 @@ impl ModelClient {
             .map(|v| v.len() as u64)
             .unwrap_or(0);
         let start = Instant::now();
-        let resp = self.request(t).json(body).send().await.map_err(|e| {
+        let (req, sent) = self.request(t).await;
+        let resp = req.json(body).send().await.map_err(|e| {
             meter.set(CallMeta {
                 url: url.clone(),
                 status: None,
@@ -196,7 +228,9 @@ impl ModelClient {
             });
             CallError::Transient(format!("{url}: {e}"))
         })?;
-        self.finish(url, resp, start, request_bytes, meter).await
+        let r = self.finish(url, resp, start, request_bytes, meter).await;
+        self.note_refusal(sent.as_deref(), &r);
+        r
     }
 
     async fn finish(
@@ -248,6 +282,15 @@ impl ModelClient {
         if status.as_u16() == 429 || status.as_u16() == 503 {
             let short = body.chars().take(300).collect::<String>();
             return Err(CallError::Transient(format!("{url}: {status}: {short}")));
+        }
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            // The server will not take calls from pand at all: a fact about
+            // the caller, not the image. The stage holds, and every image
+            // after this one stays where it is until the server lets pand in.
+            return Err(CallError::Transient(format!(
+                "{url}: {status} {CALLER_REFUSED}: {}",
+                body.chars().take(300).collect::<String>()
+            )));
         }
         if status.as_u16() == 402 {
             // The provider's account is out of credit. A fact about the

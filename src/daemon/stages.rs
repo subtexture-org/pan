@@ -361,6 +361,10 @@ pub const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 /// (connection refused / reset / timeout). One try per hold; the server
 /// being down is not a fact about the image.
 const SERVER_DOWN_HOLD: Duration = Duration::from_secs(5);
+/// How long a stage waits after the server refuses pand itself (401, 403):
+/// long enough not to flood it, short enough to resume soon after it lets
+/// pand in.
+const REFUSED_HOLD: Duration = Duration::from_secs(60);
 
 /// How long a whole stage waits after the provider answers `402`: the account
 /// is out of credit, and credit does not come back in seconds. One try per
@@ -543,6 +547,7 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                         || msg.contains("connection")
                         || msg.contains("timed out"));
                 let quota = !terminal && msg.contains("402 quota exceeded");
+                let refused = !terminal && msg.contains(super::client::CALLER_REFUSED);
                 let wrong_model = !terminal && msg.starts_with(WRONG_MODEL);
                 let outcome = if terminal {
                     "terminal"
@@ -550,6 +555,8 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                     "wrong-model"
                 } else if quota {
                     "quota"
+                } else if refused {
+                    "refused"
                 } else if server_down {
                     "unreachable"
                 } else {
@@ -569,6 +576,12 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                     crate::locked(&d.stage_hold)
                         .insert(stage.to_string(), Instant::now() + QUOTA_HOLD);
                     tracing::warn!(stage, url = %target.url, "provider account out of credit — holding the stage for {}s; add credits at the provider", QUOTA_HOLD.as_secs());
+                    stopped = true;
+                    set.abort_all();
+                } else if refused {
+                    crate::locked(&d.stage_hold)
+                        .insert(stage.to_string(), Instant::now() + REFUSED_HOLD);
+                    tracing::warn!(stage, url = %target.url, "the server refuses pand's calls — holding the stage for {}s", REFUSED_HOLD.as_secs());
                     stopped = true;
                     set.abort_all();
                 } else if server_down {

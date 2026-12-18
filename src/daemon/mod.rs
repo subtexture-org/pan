@@ -14,6 +14,7 @@
 pub mod access;
 pub mod calllog;
 pub mod client;
+pub mod service_token;
 pub mod config;
 pub mod flow;
 pub mod telemetry;
