@@ -6,9 +6,9 @@
 //!
 //! Outcomes are three-valued: a real result, a TERMINAL refusal (422 —
 //! these bytes will never caption; stop asking), or a TRANSIENT failure
-//! (4xx/5xx refusal, unreachable, timeout — ask again later). A 200 with an
-//! empty body is how a pose or segment server reports internal failure, so
-//! "200" is never read as "worked" — the fields are.
+//! (4xx/5xx refusal, unreachable, timeout — ask again later). "200" is
+//! never read as "worked" — the fields are: a pose answer without a
+//! `keypoints` field is a failure, and `keypoints: []` is nobody found.
 
 use anyhow::{anyhow, Context, Result};
 use reqwest::multipart::{Form, Part};
@@ -488,7 +488,7 @@ impl ModelClient {
             )
             .text("with_keypoints", "true");
         let v = self.post(t, form, bytes.len() as u64, meter).await?;
-        serde_json::from_value(v).map_err(|e| CallError::Transient(format!("pose shape: {e}")))
+        pose_from(v)
     }
 
     /// `depth`: image → one normalized 8-bit map plus its raw range
@@ -653,6 +653,18 @@ fn ms(start: Instant) -> u64 {
     start.elapsed().as_millis() as u64
 }
 
+/// Reads a pose answer. A server that found nobody sends `keypoints: []`;
+/// an answer without a `keypoints` field is a failure, never "nobody here",
+/// and is asked again later.
+pub fn pose_from(v: serde_json::Value) -> std::result::Result<SeePose, CallError> {
+    if v.get("keypoints").is_none() {
+        return Err(CallError::Transient(
+            "pose answer has no keypoints field: the server did not read this image".into(),
+        ));
+    }
+    serde_json::from_value(v).map_err(|e| CallError::Transient(format!("pose shape: {e}")))
+}
+
 /// Keypoints → the `pan:keypoints` literal: `x,y,c;x,y,c;…` in the model's
 /// own order, one Pose per person.
 pub fn keypoints_literal(person: &[[f32; 3]]) -> String {
@@ -717,8 +729,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_pose_body_decodes_to_nothing() {
-        let p: SeePose = serde_json::from_str("{}").unwrap();
+    fn a_pose_answer_without_keypoints_is_a_failure() {
+        let e = pose_from(serde_json::json!({})).unwrap_err();
+        assert!(matches!(e, CallError::Transient(_)));
+    }
+
+    #[test]
+    fn an_empty_keypoints_list_means_nobody_found() {
+        let p = pose_from(serde_json::json!({"keypoints": []})).unwrap();
         assert!(p.keypoints.is_empty());
         assert!(p.skeleton_png().unwrap().is_none());
     }
