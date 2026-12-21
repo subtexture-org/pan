@@ -145,9 +145,10 @@ impl ModelClient {
     }
 
     /// The request, with the endpoint's own `auth` if the config gives one,
-    /// else pand's service token for a server on this machine. Also the
-    /// service token sent, if any, so a 401 can let it go.
-    async fn request(&self, t: &Target) -> (reqwest::RequestBuilder, Option<String>) {
+    /// else pand's service token for a server on this machine. Also, when
+    /// the service token was used, what was sent (`Some(None)`: the mint
+    /// failed), so a 401 can let it go.
+    async fn request(&self, t: &Target) -> (reqwest::RequestBuilder, Option<Option<String>>) {
         let mut req = self.client.post(&t.url);
         if let Some(a) = &t.auth {
             return (req.header(reqwest::header::AUTHORIZATION, a), None);
@@ -161,14 +162,16 @@ impl ModelClient {
         if let Some(tok) = &tok {
             req = req.bearer_auth(tok);
         }
-        (req, tok)
+        (req, Some(tok))
     }
 
-    /// A 401 on a call that carried pand's token: mint a fresh one next time.
-    fn note_refusal(&self, sent: Option<&str>, r: &std::result::Result<serde_json::Value, CallError>) {
+    /// A 401 on a call that used pand's service token, or went without one
+    /// because the mint failed: mint again next time. A grant made after
+    /// pand started is picked up on the next call, not ten minutes later.
+    fn note_refusal(&self, sent: Option<Option<&str>>, r: &std::result::Result<serde_json::Value, CallError>) {
         if let (Some(tok), Err(CallError::Transient(m))) = (sent, r) {
             if m.contains(&format!("401 Unauthorized {CALLER_REFUSED}")) {
-                self.token.refused(Some(tok));
+                self.token.refused(tok);
             }
         }
     }
@@ -199,7 +202,7 @@ impl ModelClient {
             CallError::Transient(format!("{url}: {e}"))
         })?;
         let r = self.finish(url, resp, start, request_bytes, meter).await;
-        self.note_refusal(sent.as_deref(), &r);
+        self.note_refusal(sent.as_ref().map(|t| t.as_deref()), &r);
         r
     }
 
@@ -229,7 +232,7 @@ impl ModelClient {
             CallError::Transient(format!("{url}: {e}"))
         })?;
         let r = self.finish(url, resp, start, request_bytes, meter).await;
-        self.note_refusal(sent.as_deref(), &r);
+        self.note_refusal(sent.as_ref().map(|t| t.as_deref()), &r);
         r
     }
 

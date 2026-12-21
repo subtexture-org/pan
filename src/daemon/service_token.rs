@@ -77,10 +77,15 @@ fn mint_with_git_lex(service: &str) -> Option<String> {
 /// Whether `url` is a server on this machine. pand's token goes only there,
 /// never to a server elsewhere.
 pub fn on_this_machine(url: &str) -> bool {
-    reqwest::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "[::1]" || h == "::1")
+    let Some(host) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)) else {
+        return false;
+    };
+    match host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        // Names are taken as written, never looked up: only `localhost`
+        // counts, so no hosts-file entry can send the token elsewhere.
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    }
 }
 
 #[cfg(test)]
@@ -116,12 +121,20 @@ mod tests {
         assert_eq!(t.get(), None);
         assert_eq!(t.get(), None);
         assert_eq!(n.load(Ordering::SeqCst), 1);
+        // A refusal of a tokenless call lets the failed mint go, so a grant
+        // made after pand started is picked up on the next call.
+        t.refused(None);
+        assert_eq!(t.get(), None);
+        assert_eq!(n.load(Ordering::SeqCst), 2);
     }
 
     #[test]
     fn the_token_goes_only_to_this_machine() {
         assert!(on_this_machine("http://127.0.0.1:7406/percept/vlm"));
         assert!(on_this_machine("http://localhost:7406/percept/vlm"));
+        assert!(on_this_machine("http://127.0.0.2:7406/percept/vlm"));
+        assert!(on_this_machine("http://[::1]:7406/percept/vlm"));
+        assert!(!on_this_machine("http://localhost.example:7406/percept/vlm"));
         assert!(!on_this_machine("http://katoptron.local:1220/face"));
         assert!(!on_this_machine("https://node.example/pose"));
     }
