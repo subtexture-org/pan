@@ -804,9 +804,9 @@ async fn run_one(
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let r = d.client.pose(t, &bytes, media_type, meter).await?;
             if r.keypoints.is_empty() {
-                // The eye reports "no people" and "I failed" the same way (200
-                // {}). Record a zero-count run so the image is not asked
-                // forever; the count says what was found.
+                // Nobody found (`pose_from` has already turned an answer
+                // with no keypoints field into a failure). Record a
+                // zero-count run so the image is not asked again.
                 let s = store.clone();
                 let id = item.id.clone();
                 let model = ep.label();
