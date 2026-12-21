@@ -80,6 +80,12 @@ struct Live {
 
 impl Live {
     fn start(home: &Home) -> Self {
+        // The pand under test runs in this process, and reads the machine's
+        // Subtexture config (auth mode, keys, store registry) from HOME.
+        // Pointing HOME at the test's own folder keeps a real machine's
+        // enforced auth out of the test. One test per binary, so nothing
+        // else in the process reads HOME meanwhile.
+        std::env::set_var("HOME", home.path());
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
