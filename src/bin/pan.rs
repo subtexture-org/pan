@@ -364,11 +364,25 @@ fn print_trashed(v: &serde_json::Value, what: &str) {
 }
 
 fn encode_id(id: &str) -> String {
-    // The bracket form travels in a URL path; encode what a path cannot hold.
-    id.replace('%', "%25")
-        .replace('/', "%2F")
-        .replace('<', "%3C")
-        .replace('>', "%3E")
+    // The bracket form travels as one URL path segment: every byte outside
+    // the unreserved set is percent-encoded, so a mistyped id holding `?`,
+    // `#` or a space reaches pand whole and is refused by name there
+    // (pand takes ids of [A-Za-z0-9_-] only), not cut at a query or fragment.
+    id.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_id_is_one_path_segment_whatever_it_holds() {
+        assert_eq!(super::encode_id("<pan/Image/k7m2>"), "%3Cpan%2FImage%2Fk7m2%3E");
+        assert_eq!(super::encode_id("a?b#c d%"), "a%3Fb%23c%20d%25");
+    }
 }
 
 fn main() -> Result<()> {

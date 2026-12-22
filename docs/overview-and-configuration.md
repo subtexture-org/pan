@@ -138,6 +138,10 @@ for example `20260907-043526-abcd2345.png`. The id is the last eight
 characters before the extension and is the same id the graph uses:
 `<pan/Image/abcd2345>`.
 
+Every Pan id, of media or of a set, is letters, digits, `-` and `_`, 1 to
+200 characters. pand generates media ids from lowercase letters and the
+digits 2 to 7, and refuses any id outside that set wherever one is given.
+
 ### How a store is named
 
 Every store has an org and a name. Together, `org/name`, they are the
