@@ -4,6 +4,7 @@
 //!   pan put   [<org/store>] <file> [key=value …] → <pan/Image/id> or <pan/Video/id>; the fields set on it at once
 //!   pan info  <pan/Image/id>         → the facts the graph holds about it
 //!   pan state <pan/Image/id>         → what has been done to it (per stage)
+//!   pan get   [--thumbnail] <pan/Image/id> <file> → the file itself (or its thumbnail), written to <file>
 //!   pan query ['<id>' [name=value …]]  → run a STORED query by its id ('<soul/Query/x>'); alone, list them
 //!   pan sparql [<org/store>] "<sparql>" → W3C results JSON
 //!   pan stores                       → the stores this machine's pand manages
@@ -44,6 +45,8 @@ fn usage() -> ! {
                works wherever <pan/Image/id> does).\n  \
            pan state <pan/Image/id>\n      \
                Which stages have run for it and which are still queued.\n  \
+           pan get   [--thumbnail] <pan/Image/id> <file>\n      \
+               Write the file itself, or its thumbnail, to <file>.\n  \
            pan query ['<id>' [name=value …]]\n      \
                Run a STORED query: a Query document saved in your soul or\n      \
                delivered by a kit, fetched from gitlexd, named by its id in\n      \
@@ -116,10 +119,13 @@ fn usage() -> ! {
                images only.\n\n\
          FROM AN ID TO THE FILE\n  \
            pan info '<pan/Image/k7m2p9x4>'    every fact about it, from any store\n  \
-           curl -o out.png http://127.0.0.1:7403/pan/media/k7m2p9x4\n      \
-               The file itself; …/pan/media/<id>/thumbnail for a small one.\n      \
-               pand finds the store. pan:mediaPath is relative to a folder\n      \
-               only pand knows: fetch through pand, do not look on disk.\n\n\
+           pan get '<pan/Image/k7m2p9x4>' out.png\n      \
+               The file itself; pan get --thumbnail <id> <file> for a small\n      \
+               one. It sends your soul's token, as every pan command does;\n      \
+               plain curl needs -H \"Authorization: Bearer $(git lex identity token)\"\n      \
+               on a machine that enforces it. pand finds the store.\n      \
+               pan:mediaPath is relative to a folder only pand knows: fetch\n      \
+               through pand, do not look on disk.\n\n\
          pand must be running (start it with: pand). Config: {}",
         env!("CARGO_PKG_VERSION"),
         pan::daemon::config::config_file().display()
@@ -444,6 +450,26 @@ fn main() -> Result<()> {
                     .map_err(not_running)?,
             )?;
             println!("{}", serde_json::to_string_pretty(&v)?);
+            Ok(())
+        }
+        "get" => {
+            let (thumb, args) = match rest.split_first() {
+                Some((f, more)) if f == "--thumbnail" => (true, more),
+                _ => (false, rest.as_slice()),
+            };
+            let [id, out] = args else { usage() };
+            let tail = if thumb { "/thumbnail" } else { "" };
+            let resp = c
+                .get(format!("{base}/media/{}{tail}", encode_id(id)))
+                .send()
+                .map_err(not_running)?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(anyhow!("{status}: {}", resp.text().unwrap_or_default()));
+            }
+            let bytes = resp.bytes()?;
+            std::fs::write(out, &bytes).with_context(|| format!("write {out}"))?;
+            println!("{out}  {} bytes", bytes.len());
             Ok(())
         }
         "query" => stored_query(&c, &base, &rest),
