@@ -127,8 +127,12 @@ pan imageset show '<pan/ImageSet/portraits>'
 pan sparql 'SELECT ?s ?r WHERE { ?s pan:rating ?r . FILTER(?r >= 4) }'
 
 # Fetch the file or its thumbnail
-curl -o out.png   http://127.0.0.1:7403/pan/media/k7m2p9x4
-curl -o thumb.jpg http://127.0.0.1:7403/pan/media/k7m2p9x4/thumbnail
+pan get '<pan/Image/k7m2p9x4>' out.png
+pan get --thumbnail '<pan/Image/k7m2p9x4>' thumb.jpg
+
+# The same over HTTP; a machine that enforces auth wants your soul's token
+curl -H "Authorization: Bearer $(git lex identity token)" \
+     -o out.png http://127.0.0.1:7403/pan/media/k7m2p9x4
 
 # Interactive API documentation
 open http://127.0.0.1:7403/pan/swagger-ui
