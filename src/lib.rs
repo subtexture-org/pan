@@ -2683,8 +2683,7 @@ impl Pan {
     }
 
     /// The text the embedding is built from, beside the image itself: the
-    /// two captions and the render request the file arrived with. Nothing
-    /// else.
+    /// two captions. Nothing else.
     pub fn embedding_text(&self, id: &str) -> Result<String> {
         let facts = self.facts_for(id)?;
         let value = |local: &str| -> Vec<String> {
@@ -2706,17 +2705,14 @@ impl Pan {
                 }
             }
         };
-        // Captions and the render request only. The
-        // scene fields are expected to change and would date every vector
-        // built from them; the scores and critiques are graph facts to
-        // query on, not text the picture is about. A change to the render
-        // request text means re-embedding the images it touches.
+        // Captions only. The render request stays out (per goodlux): only
+        // a rendered image has one, and a photograph and a render of the
+        // same scene must land in the same place; it remains a fact in the
+        // graph. The scene fields are expected to change and would date
+        // every vector built from them; the scores and critiques are graph
+        // facts to query on, not text the picture is about.
         put("shortCaption", value("shortCaption"));
         put("longCaption", value("longCaption"));
-        put(
-            "renderRequestInformation",
-            value("renderRequestInformation"),
-        );
         Ok(out)
     }
 

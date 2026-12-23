@@ -297,6 +297,9 @@ A block under `models:` is named for its stage. Any other name is refused.
 | `caption` | yes, OpenAI chat completions | a Caption record, and the fields its answer declares | nothing |
 | `embed` | yes | an Embedding record and a vector built from the pixels and the captions | the image's long caption |
 | `dino` | yes | an Embedding record and a vector built from the pixels alone | nothing |
+| `embed-8b` | yes | an Embedding record and a vector built from the pixels and the captions, by a second, larger model, in an index of its own | the image's long caption |
+| `siglip2` | yes | an Embedding record and a vector built from the pixels alone, by a model that also embeds text, so its index can be searched by text | nothing |
+| `iqa` | yes | an Embedding record and the quality model's feature vector; its score is kept in the answer beside the record | nothing |
 | `pose` | yes | one Pose record per person, and a skeleton overlay | nothing |
 | `segment` | yes | one Region record per thing outlined | the caption's scene objects |
 | `depth` | yes | one Depth record and a depth map | nothing |
@@ -375,7 +378,7 @@ When a call fails:
 |---|---|
 | The server cannot be reached, or the call times out | The whole stage waits five seconds and tries again. |
 | `402` | The provider account is out of credit. The whole stage waits ten minutes. |
-| The answer names a different model than the config (`dino`, `face-affect`) | Nothing is written. The whole stage waits ten minutes. |
+| The answer names a different model than the config (`dino`, `embed-8b`, `siglip2`, `iqa`, `face-affect`) | Nothing is written. The whole stage waits ten minutes. |
 | `429` or `503` without `adaptive`, any other `5xx`, an unreadable answer | The image waits ten minutes and is asked again. |
 | `422` or another `4xx` | The same: the image waits ten minutes and is asked again. The log marks it `terminal`. |
 
@@ -427,7 +430,7 @@ metadata.
 
 The order of the stages follows from the data. Segmentation is prompted with
 `sceneObjects`, and the embedding is built from the image together with its
-two captions and the render request the file arrived with, so both wait
+two captions, so both wait
 until the caption stage has written its fields.
 
 An image carries `pan:enrichmentCompleteDate` once every enabled stage has a
