@@ -447,7 +447,7 @@ pub fn load_fragment_statements(
     refused.dedup();
     if !refused.is_empty() {
         return Err(anyhow!(
-            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate and pan:renderRequestDate are Pan's own); nothing was added",
+            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate, pan:renderRequestDate and pan:punctumSteered are Pan's own); nothing was added",
             refused.join(", ")
         ));
     }
@@ -514,10 +514,12 @@ fn parse_producer_quads(packet: &str, media_iri: &str) -> Result<Vec<oxigraph::m
 fn producer_predicate_allowed(p: &str) -> bool {
     let git_lex_id = format!("{}id", crate::config::GIT_LEX_NS);
     // pan:renderRequestDate is a third: when the render was requested is
-    // the producer's to say.
+    // the producer's to say. So is pan:punctumSteered: only the renderer
+    // knows whether Punctum steered the render (per goodlux).
     p == format!("{PAN_NS}relatedToId")
         || p == format!("{PAN_NS}mediaCreatedDate")
         || p == format!("{PAN_NS}renderRequestDate")
+        || p == format!("{PAN_NS}punctumSteered")
         || !(p.starts_with(PAN_NS) || p == git_lex_id)
 }
 
@@ -535,6 +537,7 @@ fn finish_producer_quads(
 ) -> Vec<oxigraph::model::Quad> {
     let pan_related_to = format!("{PAN_NS}relatedToId");
     let git_lex_related_to = format!("{}relatedToId", crate::config::GIT_LEX_NS);
+    let steered = format!("{PAN_NS}punctumSteered");
     quads
         .into_iter()
         .map(|q| {
@@ -554,6 +557,21 @@ fn finish_producer_quads(
                     crate::date_literal(lit.value()),
                     q.graph_name.clone(),
                 ),
+                // A flag written as bare text in the packet is still the
+                // xsd:boolean the ontology declares.
+                (Term::Literal(lit), false)
+                    if p == steered && matches!(lit.value(), "true" | "false") =>
+                {
+                    oxigraph::model::Quad::new(
+                        q.subject.clone(),
+                        q.predicate.clone(),
+                        oxigraph::model::Literal::new_typed_literal(
+                            lit.value(),
+                            oxigraph::model::vocab::xsd::BOOLEAN,
+                        ),
+                        q.graph_name.clone(),
+                    )
+                }
                 _ => q,
             }
         })
@@ -1354,6 +1372,32 @@ pub(crate) mod tests {
                 .iter()
                 .any(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/mediaPath"),
             "a producer's pan:mediaPath is NOT a fact about this copy and stays out"
+        );
+    }
+
+    #[test]
+    fn a_producer_says_whether_punctum_steered_the_render() {
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
+        let flag = |body: &str| {
+            let arrived = producer_packet(&format!(
+                "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">{body}</rdf:Description>"
+            ));
+            load_packet_statements(&arrived, image, &crate::Addresses::unscoped())
+                .unwrap()
+                .into_iter()
+                .find(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/punctumSteered")
+                .map(|q| q.object.to_string())
+        };
+        let boolean = "<http://www.w3.org/2001/XMLSchema#boolean>";
+        assert_eq!(
+            flag("<pan:punctumSteered rdf:datatype=\"http://www.w3.org/2001/XMLSchema#boolean\">true</pan:punctumSteered>"),
+            Some(format!("\"true\"^^{boolean}")),
+            "a typed flag loads as written"
+        );
+        assert_eq!(
+            flag("<pan:punctumSteered>false</pan:punctumSteered>"),
+            Some(format!("\"false\"^^{boolean}")),
+            "a bare flag is typed as the boolean pan.ttl declares"
         );
     }
 
