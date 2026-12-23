@@ -475,8 +475,8 @@ pub struct IndexRebuildResponse {
 #[derive(Deserialize, ToSchema)]
 pub struct RedoBody {
     /// The stage to run again for this image: one of the stage names under
-    /// `models:` in config.yml (caption, embed, dino, segment, pose, depth,
-    /// face, color-light, pose-geo, face-primary, face-affect).
+    /// `models:` in config.yml (caption, embed, embed-8b, dino, siglip2, iqa,
+    /// segment, pose, depth, face, color-light, pose-geo, face-primary, face-affect).
     pub stage: String,
 }
 
@@ -1715,19 +1715,43 @@ fn default_index(d: &Daemon, store: &super::StoreHandle) -> String {
         .unwrap_or_else(|| store.pan.cfg.index_id.clone())
 }
 
-/// The query vector for a search by text: the configured embed endpoint,
-/// sent the text and no image. One line in the call log, stage `search`.
-async fn embed_text(d: &Daemon, store: &super::StoreHandle, text: &str) -> Result<Vec<f32>, ApiError> {
+/// The stages whose model embeds a text into the space its images are in.
+const TEXT_STAGES: [&str; 3] = [stages::STAGE_EMBED, stages::STAGE_EMBED_8B, stages::STAGE_SIGLIP];
+
+/// The query vector for a search by text: the text and no image, sent to
+/// the endpoint whose model built `index`, so the query is in that index's
+/// space. An index no text model built (pixels-only vectors, faces) is
+/// refused, not searched with another model's vector. With no index named
+/// it is the configured embed endpoint. One line in the call log, stage
+/// `search`.
+async fn embed_text(
+    d: &Daemon,
+    store: &super::StoreHandle,
+    text: &str,
+    index: Option<&str>,
+) -> Result<Vec<f32>, ApiError> {
+    let stage = match index {
+        None => stages::STAGE_EMBED,
+        Some(ix) => TEXT_STAGES
+            .into_iter()
+            .find(|s| d.cfg.models.get(*s).map(|m| m.label()).as_deref() == Some(ix))
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    format!("index {ix} has no text model in config.yml; search it by vector or like"),
+                )
+            })?,
+    };
     let ep = d
         .cfg
         .models
-        .get(stages::STAGE_EMBED)
+        .get(stage)
         .filter(|m| m.enabled)
         .cloned()
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "search by text needs an embed endpoint in config.yml, and none is configured".into(),
+                format!("search by text needs the {stage} endpoint in config.yml, and it is not configured"),
             )
         })?;
     let meter = Meter::new();
@@ -1852,7 +1876,13 @@ async fn search(
             )
         })?
     } else {
-        embed_text(&d, &store, body.text.as_deref().unwrap_or("")).await?
+        // The image index decides the text model; a video index shares
+        // the default embedder's space.
+        let named = match body.kind.as_deref() {
+            None | Some("image") => body.index.as_deref(),
+            _ => None,
+        };
+        embed_text(&d, &store, body.text.as_deref().unwrap_or(""), named).await?
     };
     let where_clause = body.r#where;
     let s = store.clone();

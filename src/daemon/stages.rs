@@ -16,6 +16,9 @@
 //!   embed   → pan:Embedding and the vector index
 //!   dino    → pan:Embedding too, from the pixels alone, in its own index
 //!             (POST /percept/dino). It waits for nothing.
+//!   embed-8b, siglip2, iqa → pan:Embedding again, each in the index named
+//!             by its own model: a second joint embedding, a pixels-only
+//!             vector whose model also embeds text, and image quality.
 //!   caption → pan:Caption, and the facts its JSON answer declares
 //!   pose    → one pan:Pose per detected person + skeleton overlay
 //!   sam3    → pan:Region per grounded prompt. The prompts are the nouns the
@@ -41,6 +44,15 @@ pub const STAGE_EMBED: &str = "embed";
 /// `vectorData` like embed, into an index named by its model, so the two
 /// never share a space and each keeps its own pending list.
 pub const STAGE_DINO: &str = "dino";
+/// A second joint embedding (image and captions), from a larger model.
+/// A different space from `embed`, so an index of its own.
+pub const STAGE_EMBED_8B: &str = "embed-8b";
+/// A pixels-only vector from a two-tower model: its text tower answers a
+/// search by text in the same space, and no text is embedded with an image.
+pub const STAGE_SIGLIP: &str = "siglip2";
+/// Image quality, no reference: the model's feature vector goes in an
+/// index of its own and its score stays in the answer kept beside it.
+pub const STAGE_IQA: &str = "iqa";
 pub const STAGE_CAPTION: &str = "caption";
 pub const STAGE_POSE: &str = "pose";
 pub const STAGE_SEGMENT: &str = "segment";
@@ -68,9 +80,8 @@ pub const STAGE_VIDEO: &str = "video-embed";
 /// would be handed back every pass forever.
 pub fn link_for(stage: &str) -> Option<&'static str> {
     match stage {
-        STAGE_EMBED | STAGE_DINO | STAGE_COLOR | STAGE_GEO | STAGE_FACE_PRIMARY | STAGE_AFFECT | STAGE_VIDEO => {
-            Some("vectorData")
-        }
+        STAGE_EMBED | STAGE_EMBED_8B | STAGE_DINO | STAGE_SIGLIP | STAGE_IQA | STAGE_COLOR | STAGE_GEO
+        | STAGE_FACE_PRIMARY | STAGE_AFFECT | STAGE_VIDEO => Some("vectorData"),
         STAGE_CAPTION => Some("captionData"),
         STAGE_POSE => Some("poseData"),
         STAGE_SEGMENT => Some("regionData"),
@@ -110,8 +121,8 @@ pub fn fixed_model(stage: &str) -> Option<&'static str> {
 
 /// What a stage waits for. A stage that reads other stages' records waits
 /// for each of them, by the model config names for it. Otherwise by
-/// reference property, except DINO: it writes `vectorData` like embed but
-/// sends pixels only, so it has no caption to wait for.
+/// reference property, except the stages that write `vectorData` like
+/// embed but send pixels only, so have no caption to wait for.
 pub fn gate_for(stage: &str, link: &str, cfg: &super::config::DaemonConfig) -> crate::work::Gate {
     let need = needs(stage);
     if !need.is_empty() {
@@ -126,7 +137,7 @@ pub fn gate_for(stage: &str, link: &str, cfg: &super::config::DaemonConfig) -> c
         );
     }
     match stage {
-        STAGE_DINO => crate::work::Gate::None,
+        STAGE_DINO | STAGE_SIGLIP | STAGE_IQA => crate::work::Gate::None,
         STAGE_VIDEO => crate::work::Gate::Videos,
         _ => crate::work::Gate::for_ref(link),
     }
@@ -142,9 +153,12 @@ fn model_of(d: &Daemon, stage: &str) -> Result<String> {
 }
 
 /// Every stage, in the order a pass runs them.
-pub const STAGES: [&str; 13] = [
+pub const STAGES: [&str; 16] = [
     STAGE_EMBED,
+    STAGE_EMBED_8B,
     STAGE_DINO,
+    STAGE_SIGLIP,
+    STAGE_IQA,
     STAGE_CAPTION,
     STAGE_POSE,
     STAGE_SEGMENT,
@@ -378,6 +392,22 @@ const QUOTA_HOLD: Duration = Duration::from_secs(600);
 /// stage holds as long as an empty provider account would: a server
 /// serving the wrong model is a setup fault, not a fact about the image.
 const WRONG_MODEL: &str = "server answered with model";
+
+/// Refuse an answer from another model than config names, so one index
+/// never holds two spaces. The server may say the provider's full id; it
+/// is compared as the label Pan would file it under. A silent server is
+/// taken at config's word.
+fn same_model(answer: &serde_json::Map<String, serde_json::Value>, model: &str) -> Result<()> {
+    if let Some(said) = answer.get("model").and_then(|m| m.as_str()) {
+        if super::config::label_of(said) != model {
+            return Err(CallError::Transient(format!(
+                "{WRONG_MODEL} {said}, config.yml names {model}; nothing written"
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
 
 async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str) -> Result<usize> {
     let ep = d
@@ -663,7 +693,7 @@ async fn run_one(
         };
 
     match stage {
-        STAGE_EMBED => {
+        STAGE_EMBED | STAGE_EMBED_8B => {
             // The embedding is multimodal: the image AND what the caption
             // stage said about it, embedded together as one vector. The text
             // is the two captions, nothing else; `embedding_text` says why
@@ -681,6 +711,12 @@ async fn run_one(
             let s = store.clone();
             let id = item.id.clone();
             let model = ep.label();
+            // The first embed route answers for more than one build of its
+            // model and all share one index (per goodlux), so its name is
+            // not checked. A second embedder is one model and one space.
+            if stage == STAGE_EMBED_8B {
+                same_model(&r.extra, &model)?;
+            }
             tokio::task::spawn_blocking(move || -> Result<()> {
                 // One index per embedding model: the model name IS the index
                 // name, so a second embedder never lands in the first one's
@@ -694,23 +730,18 @@ async fn run_one(
             })
             .await??;
         }
-        STAGE_DINO => {
+        STAGE_DINO | STAGE_SIGLIP | STAGE_IQA => {
             // Pixels only, the stored bytes as they are: the server resizes
-            // to the one recipe the model name spells out (short side 512,
-            // aspect kept, long side at most 1024, never cropped).
+            // to its model's one recipe (for DINO the model name spells it
+            // out: short side 512, aspect kept, long side at most 1024,
+            // never cropped). What else the server answers (the quality
+            // score, the resize it applied) is kept whole beside the record.
             d.counters
                 .model_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let r = d.client.dino(t, &bytes, media_type, meter).await?;
             let model = ep.label();
-            if let Some(said) = r.extra.get("model").and_then(|m| m.as_str()) {
-                if said != model {
-                    return Err(CallError::Transient(format!(
-                        "{WRONG_MODEL} {said}, config.yml names {model}; nothing written"
-                    ))
-                    .into());
-                }
-            }
+            same_model(&r.extra, &model)?;
             let s = store.clone();
             let id = item.id.clone();
             tokio::task::spawn_blocking(move || -> Result<()> {
@@ -1184,5 +1215,39 @@ mod caption_failure_tests {
             msg.contains("finish_reason=none, prompt_tokens=none, completion_tokens=none"),
             "{msg}"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(model: &str) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::json!({ "model": model }).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn an_answer_is_taken_only_from_the_model_config_names() {
+        // The provider's full id is the same model as its label.
+        assert!(same_model(&answer("google/siglip2-so400m-patch14-384"), "siglip2-so400m-patch14-384").is_ok());
+        assert!(same_model(&answer("dinov3-vith16plus-s512-clsmean"), "dinov3-vith16plus-s512-clsmean").is_ok());
+        // Another model is refused, and nothing is written.
+        let e = same_model(&answer("Qwen/Qwen3-VL-Embedding-2B"), "qwen3-vl-embedding-8b")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(WRONG_MODEL), "{e}");
+        // A server that names no model is taken at config's word.
+        assert!(same_model(&serde_json::Map::new(), "topiq-nr").is_ok());
+    }
+
+    #[test]
+    fn every_stage_has_a_reference_and_the_new_vector_stages_write_vector_data() {
+        for stage in STAGES {
+            assert!(link_for(stage).is_some(), "{stage}");
+        }
+        for stage in [STAGE_EMBED_8B, STAGE_SIGLIP, STAGE_IQA] {
+            assert_eq!(link_for(stage), Some("vectorData"));
+            assert!(!computed(stage) && needs(stage).is_empty());
+        }
     }
 }

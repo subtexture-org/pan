@@ -111,6 +111,28 @@ Answer:
   model must not land in it.
 - Any other fields are kept beside the record.
 
+## embed-8b, siglip2 and iqa
+
+Three more stages that each write one vector per image, into the index named
+by their own model.
+
+- **embed-8b**: request and answer as for embed (the image and the captions,
+  one vector), from a second embedding model. `model` is checked as for dino.
+- **siglip2**: request and answer as for dino (`image` only). The same route
+  sent `text` and no image answers a vector in the same space; Pan sends that
+  for a search by text in this index.
+- **iqa**: request as for dino. The answer carries `vector`, the model's
+  features, and `score`, one number, higher for better quality. The vector
+  goes in the index; the score and every other field are kept beside the
+  record.
+
+In all three, `model` may be the provider's full id: it is compared as the
+label Pan files it under (the last part of the id, lowercase with dashes).
+
+A search by text names the index, and Pan embeds the text with the model that
+built that index. An index whose model takes no text (dino, iqa) is searched
+by vector or by a stored image.
+
 ## pose
 
 Request fields: `image`, and `with_keypoints` = `true`.
