@@ -7,7 +7,7 @@
 <https://subtexture.org/ontology/pan> a owl:Ontology ;
     rdfs:label "Pan media store ontology" ;
     rdfs:comment "Identity, location, timing and model-derived enrichment facts Pan records for stored media." ;
-    owl:versionInfo "0.4.34" .
+    owl:versionInfo "0.4.35" .
 
 pan:Node a owl:Class ;
     rdfs:subClassOf subtexture:Thing ;
@@ -119,6 +119,15 @@ pan:renderRequestDate a owl:DatatypeProperty ;
     rdfs:comment "When the render of this media was asked for, RFC3339 with a zone. One value; overwrite it, do not repeat the key. Not when the file was made (pan:mediaCreatedDate) and not when it reached Pan (pan:createdDate)." ;
     rdfs:domain pan:Media ;
     rdfs:range xsd:dateTime .
+
+# Read by punctumd, which leaves steered media out of training duels. The
+# steering settings themselves stay verbatim in pan:renderRequestInformation;
+# the link to a plain twin is pan:relatedToId. Per goodlux.
+pan:punctumSteered a owl:DatatypeProperty ;
+    rdfs:label "punctum steered" ;
+    rdfs:comment "true when Punctum steered the render, false when it was plain. One value; do not repeat the key. Leave it out when unknown, never false." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:boolean .
 
 pan:enrichmentCompleteDate a owl:DatatypeProperty ;
     rdfs:label "enrichment complete date" ;
@@ -730,6 +739,7 @@ pan:Media rdfs:subClassOf
     [ a owl:Restriction ; owl:onProperty pan:renderRequestInformation ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:renderPrompt ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:renderRequestDate ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:punctumSteered ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageTechnicalScore ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageTechnicalCritique ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageAestheticScore ; owl:maxCardinality 1 ] ,

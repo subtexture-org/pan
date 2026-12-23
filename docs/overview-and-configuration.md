@@ -177,7 +177,7 @@ file before it arrived is kept untouched, and its statements load into the
 graph as written. (A *producer* is whatever program made the file and
 delivered it.)
 
-Three `pan` fields a producer may write are honoured on arrival. Every other
+Four `pan` fields a producer may write are honoured on arrival. Every other
 `pan` statement in an arriving file belongs to a previous store and stays
 out.
 
@@ -187,6 +187,9 @@ out.
 - `pan:mediaCreatedDate` says when the media itself was made.
 - `pan:renderRequestDate` says when a generated image's render was asked
   for.
+- `pan:punctumSteered` says whether Punctum steered the render: `true`, or
+  `false` for a plain render. The steering settings themselves stay in the
+  render request the file carries.
 
 Each date is RFC3339 with its zone, at most one per file. A file whose value
 is not such a date is refused whole.
