@@ -68,8 +68,9 @@ never asks a server how much it can take.
 One vector built from the image and a text together.
 
 Request fields: `image`, and `text`, the text the vector is built from
-alongside the pixels. Pan sends the image's short and long captions and its
-render request, one `name: value` per line.
+alongside the pixels. Pan sends the image's short and long captions, one
+`name: value` per line, and nothing else: the render request stays out, so a
+photograph and a render are placed by the same kind of text.
 
 Answer:
 

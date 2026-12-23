@@ -427,7 +427,7 @@ metadata.
 
 The order of the stages follows from the data. Segmentation is prompted with
 `sceneObjects`, and the embedding is built from the image together with its
-two captions and the render request the file arrived with, so both wait
+two captions, so both wait
 until the caption stage has written its fields.
 
 An image carries `pan:enrichmentCompleteDate` once every enabled stage has a

@@ -323,8 +323,8 @@ impl ModelClient {
     /// `/percept/embed` on the server (:7406): the image as a file part and the
     /// text to embed WITH it as the `text` string part; ONE joint vector of
     /// pixels and text comes back. The text Pan sends is
-    /// `Pan::embedding_text`: the two captions and the render request, nothing
-    /// else (not the whole XMP packet, and not the scene fields or scores).
+    /// `Pan::embedding_text`: the two captions, nothing else (not the render
+    /// request, not the whole XMP packet, and not the scene fields or scores).
     /// The node caps the input and truncates at the end; the model itself
     /// takes up to 32k tokens.
     pub async fn embed(

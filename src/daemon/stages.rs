@@ -666,9 +666,8 @@ async fn run_one(
         STAGE_EMBED => {
             // The embedding is multimodal: the image AND what the caption
             // stage said about it, embedded together as one vector. The text
-            // is the two captions and the render request the file arrived
-            // with, nothing else; `embedding_text` says why the scene
-            // fields and scores stay out. The whole XMP packet as raw markup
+            // is the two captions, nothing else; `embedding_text` says why
+            // the render request, the scene fields and the scores stay out. The whole XMP packet as raw markup
             // is not sent: most of it says nothing about the picture.
             let text = {
                 let s = store.clone();

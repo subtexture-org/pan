@@ -69,3 +69,46 @@ fn render_prompt_is_declared_settable_on_an_image_and_a_video_and_reaches_the_fi
         store.facts_for(&img.id).unwrap().into_iter().collect();
     assert_eq!(facts["https://subtexture.org/ontology/pan/renderPrompt"], vec!["second".to_string()]);
 }
+
+fn make_png_with_request(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, 4, 4);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.add_text_chunk(pan::RENDER_REQUEST_CHUNK.into(), text.into()).unwrap();
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&[7u8; 48]).unwrap();
+        writer.finish().unwrap();
+    }
+    out
+}
+
+#[test]
+fn the_embedding_text_is_the_captions_and_never_the_render_request() {
+    let (_dir, store) = open();
+    let request = "a lighthouse at dusk\nSteps: 20, Sampler: Euler";
+    let img = store.put(&make_png_with_request(request), Some("image/png")).unwrap();
+    store
+        .set_fields(
+            &img.id,
+            &[
+                ("shortCaption".to_string(), serde_json::json!("a tower by the sea")),
+                ("longCaption".to_string(), serde_json::json!("a white tower on a rock, evening light")),
+            ],
+        )
+        .unwrap();
+
+    // The request is still a fact on the image.
+    let facts: std::collections::HashMap<String, Vec<String>> =
+        store.facts_for(&img.id).unwrap().into_iter().collect();
+    assert_eq!(
+        facts["https://subtexture.org/ontology/pan/renderRequestInformation"],
+        vec![request.to_string()]
+    );
+
+    assert_eq!(
+        store.embedding_text(&img.id).unwrap(),
+        "shortCaption: a tower by the sea\nlongCaption: a white tower on a rock, evening light\n"
+    );
+}
