@@ -661,6 +661,22 @@ impl VectorIndex {
         }
     }
 
+    /// The length of the first vector the journal holds; None when it holds
+    /// none.
+    fn journal_dim(&self) -> Option<usize> {
+        let bytes = fs::read(self.journal_path()).ok()?;
+        let u32_at = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
+        let mut at = 0usize;
+        loop {
+            let id_len = u32_at(at)? as usize;
+            let len = u32_at(at + 4 + id_len)?;
+            at += 8 + id_len;
+            if len != JOURNAL_REMOVED {
+                return Some(len as usize);
+            }
+        }
+    }
+
     /// Make again, in order, the changes the journal lists. A record cut
     /// short at the end of the file, by a pand killed while writing it, is
     /// where the reading stops.
@@ -781,6 +797,15 @@ impl VectorIndex {
                     vi.key_to_id.insert(*key, id.clone());
                 }
                 vi.id_to_key = m;
+            }
+        } else if vi.dim == 0 {
+            // Opened for reading, and never saved: the journal's first
+            // vector says how long they are, or every record would be
+            // skipped as the wrong length.
+            if let Some(d) = vi.journal_dim().filter(|d| *d != 0) {
+                vi.dim = d;
+                vi.added_since = Index::new(&index_options(d, ScalarKind::F32))?;
+                vi.added_since.reserve(1024)?;
             }
         }
         let replayed = vi.journal_replay(name)?;
@@ -4679,13 +4704,11 @@ impl Pan {
     /// locks the handle itself.
     fn index_handle(&self, index_name: &str) -> Result<Option<IndexHandle>> {
         let mut indexes = locked(&self.indexes);
+        let dir = self.layout.hnsw_root.join(index_name);
+        // An index not yet saved lives only in its journal; it is there to
+        // search all the same.
         if !indexes.contains_key(index_name)
-            && self
-                .layout
-                .hnsw_root
-                .join(index_name)
-                .join("index.usearch")
-                .exists()
+            && (dir.join("index.usearch").exists() || dir.join("added.journal").exists())
         {
             indexes.insert(
                 index_name.to_string(),
@@ -5735,6 +5758,27 @@ mod journal_tests {
         assert_eq!(vi.id_to_key.len(), 3);
         assert_eq!(vi.added_since.size(), 3);
         assert!(vi.dirty, "what came from the journal is still to be saved");
+    }
+
+    /// An index that was never saved, opened for a search (which does not
+    /// know the length), takes the length from the journal and finds its
+    /// vectors.
+    #[test]
+    fn a_never_saved_index_opened_for_search_reads_its_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut vi = VectorIndex::create(dir.path(), "ix", 8).unwrap();
+            vi.remove_id("gone");
+            for i in 0..3 {
+                vi.add(&format!("id{i}"), &unit(i), "ix").unwrap();
+            }
+        }
+        assert!(!dir.path().join("ix/index.usearch").exists());
+        let vi = VectorIndex::create(dir.path(), "ix", 0).unwrap();
+        assert_eq!(vi.dim, 8);
+        assert_eq!(vi.id_to_key.len(), 3);
+        let near = vi.nearest(&unit(1), 1, 16, |_| true).unwrap();
+        assert_eq!(vi.key_to_id.get(&near[0].0).map(String::as_str), Some("id1"));
     }
 
     /// A save puts everything in the index file and empties the journal;
