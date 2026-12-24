@@ -391,6 +391,83 @@ impl ModelClient {
         Ok(out)
     }
 
+    /// `POST /percept/rerank`: a text query and images, one relevance score
+    /// per image back, in the order sent (Iris). The other fields of the
+    /// answer (`model`, `precision`, …) come back as they are; the caller
+    /// checks `model`.
+    pub async fn rerank(
+        &self,
+        t: &Target,
+        query: &str,
+        instruction: Option<&str>,
+        image_tokens: Option<u32>,
+        documents: &[(Vec<u8>, String)],
+        meter: &Meter,
+    ) -> std::result::Result<(Vec<f32>, serde_json::Map<String, serde_json::Value>), CallError> {
+        let mut form = Form::new().text("query", query.to_string());
+        if let Some(i) = instruction {
+            form = form.text("instruction", i.to_string());
+        }
+        if let Some(t) = image_tokens {
+            form = form.text("max_image_tokens", t.to_string());
+        }
+        let mut size = query.len() as u64;
+        for (bytes, media_type) in documents {
+            size += bytes.len() as u64;
+            form = form.part(
+                "document",
+                Self::image_part(bytes, media_type).map_err(|e| CallError::Terminal(e.to_string()))?,
+            );
+        }
+        let v = self.post(t, form, size, meter).await?;
+        let mut answer = match v {
+            serde_json::Value::Object(o) => o,
+            _ => return Err(CallError::Transient("rerank answer is not an object".into())),
+        };
+        let scores: Vec<f32> = answer
+            .remove("scores")
+            .and_then(|s| s.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|x| x.as_f64().map(|f| f as f32))
+            .collect();
+        if scores.len() != documents.len() {
+            return Err(CallError::Transient(format!(
+                "rerank returned {} scores for {} images",
+                scores.len(),
+                documents.len()
+            )));
+        }
+        Ok((scores, answer))
+    }
+
+    /// A read-only SPARQL query to another service, sent with the caller's
+    /// own `Authorization` header so the answer is only what that caller
+    /// may read. JSON results back.
+    pub async fn sparql_as(
+        &self,
+        url: &str,
+        query: &str,
+        authorization: Option<&str>,
+    ) -> std::result::Result<serde_json::Value, CallError> {
+        let mut req = self
+            .client
+            .post(url)
+            .header(reqwest::header::ACCEPT, "application/sparql-results+json")
+            .form(&[("query", query)]);
+        if let Some(a) = authorization {
+            req = req.header(reqwest::header::AUTHORIZATION, a);
+        }
+        let resp = req.send().await.map_err(|e| CallError::Transient(format!("{url}: {e}")))?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| CallError::Transient(format!("{url}: {e}")))?;
+        if !status.is_success() {
+            let msg = format!("{url}: {status}: {}", body.chars().take(300).collect::<String>());
+            return Err(if status.is_client_error() { CallError::Terminal(msg) } else { CallError::Transient(msg) });
+        }
+        serde_json::from_str(&body).map_err(|e| CallError::Transient(format!("{url}: not JSON: {e}")))
+    }
+
     /// `/percept/embed` with text and no image: the same model, the same
     /// space, so the vector can be searched against the images' index. The
     /// server embeds whichever of the two it is given (Iris `embed`, text

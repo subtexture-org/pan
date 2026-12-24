@@ -279,6 +279,47 @@ pub struct SearchBody {
     /// searches both and merges the hits by score.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Look again at the nearest hits with the reranker: it reads the text
+    /// query against each image and orders them by its relevance score.
+    /// Text queries only. Needs `rerank:` in config.yml.
+    #[serde(default)]
+    pub rerank: Option<RerankOpts>,
+    /// Weigh in a Punctum judge's taste: the final score is
+    /// `(1 - weight) * relevance + weight * preference`.
+    #[serde(default)]
+    pub prefer: Option<PreferOpts>,
+}
+
+#[derive(Deserialize, ToSchema, Default)]
+pub struct RerankOpts {
+    /// How many of the nearest hits to look at again; default 24, at most
+    /// 100. The answer is still the best `k` of them. Each image costs the
+    /// reranker about a second, so keep this small for a search someone is
+    /// waiting on.
+    pub candidates: Option<usize>,
+    /// What the reranker is told it is looking for; the server's default
+    /// when absent.
+    pub instruction: Option<String>,
+    /// How finely the reranker looks at each image, 64 to 1280 image
+    /// tokens; the server's default (512) when absent. 256 is about twice
+    /// as fast.
+    pub image_tokens: Option<u32>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PreferOpts {
+    /// The judge store, `org/store`, e.g. `squad/name-on-model`. Read with
+    /// the caller's own token: a judge the caller may not read is refused.
+    pub judge: String,
+    /// The judge's axes to weigh in; the preference is the mean of the
+    /// image's percentile on each. Default `punctum`.
+    #[serde(default)]
+    pub axes: Vec<String>,
+    /// 0 to 1; default 0.3. 0 is relevance alone, 1 is taste alone.
+    pub weight: Option<f32>,
+    /// Without `rerank`, how many of the nearest hits to weigh; default
+    /// 50, at most 1000.
+    pub candidates: Option<usize>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -313,7 +354,89 @@ pub struct SimilarFacesResponse {
 #[derive(Serialize, ToSchema)]
 pub struct Hit {
     pub id: String,
+    /// Cosine similarity; with `rerank` or `prefer`, the final score.
     pub score: f32,
+    /// With `rerank`: the reranker's score, 0 to 1. With `prefer` alone:
+    /// the hit's place among the candidates, 1 for the nearest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relevance: Option<f32>,
+    /// With `prefer`: the mean of the image's percentile on each axis, 0
+    /// to 1; 0.5 when the judge has scored it on none of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preference: Option<f32>,
+    /// With `prefer`: the image's percentile on each axis the judge has
+    /// scored it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axes: Option<std::collections::BTreeMap<String, f32>>,
+    /// With `prefer`: true when the judge has no score for this image.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unscored: bool,
+}
+
+/// The candidates to look at again: rerank wins, then prefer, else `k`.
+fn candidate_count(k: usize, rerank: Option<&RerankOpts>, prefer: Option<&PreferOpts>) -> usize {
+    let n = if let Some(r) = rerank {
+        r.candidates.unwrap_or(24).min(100)
+    } else if let Some(p) = prefer {
+        p.candidates.unwrap_or(50).min(1000)
+    } else {
+        k
+    };
+    n.max(k)
+}
+
+/// A hit's place among `n` candidates as a relevance between 0 and 1: the
+/// nearest is 1, the last 0. Cosine is not on a 0..1 scale, and a mix with
+/// a percentile needs both on one.
+fn rank_relevance(i: usize, n: usize) -> f32 {
+    if n <= 1 {
+        1.0
+    } else {
+        1.0 - i as f32 / (n - 1) as f32
+    }
+}
+
+/// The final score: `(1 - weight) * relevance + weight * preference`.
+fn fuse(relevance: f32, preference: f32, weight: f32) -> f32 {
+    (1.0 - weight) * relevance + weight * preference
+}
+
+/// An axis or judge name that may go into a query: letters, digits, `-`,
+/// `_` and, for a judge, one `/`.
+fn safe_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/'))
+}
+
+/// Each image's percentile on each axis, read from punctumd as the caller.
+/// An image the judge has not scored on an axis has no entry for it.
+async fn judge_percentiles(
+    d: &Daemon,
+    judge: &str,
+    axes: &[String],
+    iris: &[String],
+    authorization: Option<&str>,
+) -> Result<HashMap<String, std::collections::BTreeMap<String, f32>>, ApiError> {
+    let url = format!("{}/punctum/{judge}/sparql", d.cfg.punctum_url);
+    let values: String = iris.iter().map(|i| format!("<{i}> ")).collect();
+    let mut out: HashMap<String, std::collections::BTreeMap<String, f32>> = HashMap::new();
+    for axis in axes {
+        let q = format!(
+            "PREFIX punctum: <https://subtexture.org/ontology/punctum/>\n\
+             SELECT ?s ?p WHERE {{ VALUES ?s {{ {values}}} \
+             SERVICE punctum:score {{ ?s punctum:axis \"{axis}\" ; punctum:storePercentile ?p }} }}"
+        );
+        let v = d.client.sparql_as(&url, &q, authorization).await.map_err(|e| match e {
+            CallError::Terminal(m) => ApiError::new(StatusCode::BAD_GATEWAY, format!("punctum refused the preference read: {m}")),
+            CallError::Transient(m) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, format!("punctum did not answer: {m}")),
+        })?;
+        for b in v["results"]["bindings"].as_array().into_iter().flatten() {
+            let (Some(s), Some(p)) = (b["s"]["value"].as_str(), b["p"]["value"].as_str()) else { continue };
+            if let Ok(p) = p.parse::<f32>() {
+                out.entry(s.to_string()).or_default().insert(axis.clone(), p);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One imageset: its three facts and, when asked for by id, its members.
@@ -1797,6 +1920,7 @@ async fn embed_text(
               (status = 404, body = ErrorBody), (status = 503, body = ErrorBody)))]
 async fn search(
     State(d): State<Shared>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SearchBody>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     let given = [body.vector.is_some(), body.like.is_some(), body.text.is_some()]
@@ -1853,6 +1977,36 @@ async fn search(
         }
     };
     let k = body.k.unwrap_or(10);
+    if body.rerank.is_some() && body.text.is_none() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "rerank needs a text query".into()));
+    }
+    if let Some(t) = body.rerank.as_ref().and_then(|r| r.image_tokens) {
+        if !(64..=1280).contains(&t) {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "rerank image_tokens must be 64 to 1280".into()));
+        }
+    }
+    let rerank_ep = match &body.rerank {
+        Some(_) => Some(d.cfg.rerank.clone().ok_or_else(|| {
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rerank needs a `rerank:` block in config.yml, and there is none".into())
+        })?),
+        None => None,
+    };
+    let prefer_axes: Vec<String> = match &body.prefer {
+        Some(p) => {
+            let axes = if p.axes.is_empty() { vec!["punctum".to_string()] } else { p.axes.clone() };
+            let weight = p.weight.unwrap_or(0.3);
+            if !(0.0..=1.0).contains(&weight) {
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "prefer.weight is 0 to 1".into()));
+            }
+            if !safe_name(&p.judge) || p.judge.matches('/').count() != 1 || !axes.iter().all(|a| safe_name(a) && !a.contains('/')) {
+                return Err(ApiError::new(StatusCode::BAD_REQUEST, "prefer.judge is org/store and each axis a plain name".into()));
+            }
+            axes
+        }
+        None => vec![],
+    };
+    let wanted = candidate_count(k, body.rerank.as_ref(), body.prefer.as_ref());
+    let query_text = body.text.clone();
     let vector: Vec<f32> = if let Some(v) = body.vector {
         v
     } else if let Some(id) = &like_id {
@@ -1886,7 +2040,7 @@ async fn search(
     };
     let where_clause = body.r#where;
     let s = store.clone();
-    let hits = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Hit>> {
+    let hits = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(String, String, Hit)>> {
         // One search per index; the spaces are the same, so the scores
         // compare and the best k of all of them are the answer.
         let mut hits = Vec::new();
@@ -1897,12 +2051,13 @@ async fn search(
             if indexes.len() > 1 && !s.pan.has_index(index)? {
                 continue;
             }
-            hits.extend(s.pan.search(&where_clause, &vector, k, index, like_id.as_deref())?);
+            hits.extend(s.pan.search(&where_clause, &vector, wanted, index, like_id.as_deref())?);
         }
         if indexes.len() > 1 {
             hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-            hits.truncate(k);
+            hits.truncate(wanted);
         }
+        // (bare id, full IRI, hit)
         let mut out = Vec::with_capacity(hits.len());
         for h in hits {
             let iri = s
@@ -1910,16 +2065,116 @@ async fn search(
                 .subject_for(&h.id)?
                 .map(|n| n.into_string())
                 .unwrap_or(h.id.clone());
-            out.push(Hit {
-                id: media_iri_bracket(&s.pan, &iri),
-                score: h.score,
-            });
+            out.push((
+                h.id.clone(),
+                iri.clone(),
+                Hit {
+                    id: media_iri_bracket(&s.pan, &iri),
+                    score: h.score,
+                    relevance: None,
+                    preference: None,
+                    axes: None,
+                    unscored: false,
+                },
+            ));
         }
         Ok(out)
     })
     .await
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(map_err)?;
+
+    if rerank_ep.is_none() && body.prefer.is_none() {
+        return Ok(Json(SearchResponse { hits: hits.into_iter().map(|(_, _, h)| h).collect() }));
+    }
+    let mut hits = hits;
+    let n = hits.len();
+    for (i, (_, _, h)) in hits.iter_mut().enumerate() {
+        h.relevance = Some(rank_relevance(i, n));
+    }
+
+    if let (Some(ep), Some(query)) = (&rerank_ep, &query_text) {
+        let s = store.clone();
+        let ids: Vec<String> = hits.iter().map(|(id, _, _)| id.clone()).collect();
+        let docs = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(Vec<u8>, String)>> {
+            ids.iter()
+                .map(|id| {
+                    let (path, media_type) = s.pan.media_file(id)?;
+                    Ok((std::fs::read(&path)?, media_type))
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(map_err)?;
+        let meter = Meter::new();
+        d.counters.model_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let target = super::client::Target { url: ep.url.clone(), auth: None };
+        let instruction = body.rerank.as_ref().and_then(|r| r.instruction.as_deref());
+        let image_tokens = body.rerank.as_ref().and_then(|r| r.image_tokens);
+        let result = d.client.rerank(&target, query, instruction, image_tokens, &docs, &meter).await;
+        if let Some(m) = meter.take() {
+            let error = result.as_ref().err().map(|e| e.to_string());
+            d.calls.record(&CallLine {
+                time: CallLine::now(),
+                store: &store.entry.id,
+                id: "",
+                stage: "rerank",
+                model: &ep.model,
+                url: &m.url,
+                request_bytes: m.request_bytes,
+                status: m.status,
+                latency_ms: m.latency_ms,
+                response_bytes: m.response_bytes,
+                outcome: if result.is_ok() { "answered" } else { "failed" },
+                error: error.as_deref(),
+                finish_reason: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+            });
+        }
+        let (scores, answer) = result.map_err(|e| match e {
+            CallError::Transient(m) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, format!("the reranker did not answer: {m}")),
+            CallError::Terminal(m) => ApiError::new(StatusCode::BAD_GATEWAY, format!("the reranker refused: {m}")),
+        })?;
+        if let Some(said) = answer.get("model").and_then(|m| m.as_str()) {
+            if super::config::label_of(said) != super::config::label_of(&ep.model) {
+                return Err(ApiError::new(
+                    StatusCode::BAD_GATEWAY,
+                    format!("the reranker answered as {said}, config.yml names {}", ep.model),
+                ));
+            }
+        }
+        for ((_, _, h), sc) in hits.iter_mut().zip(scores) {
+            h.relevance = Some(sc);
+        }
+    }
+
+    if let Some(p) = &body.prefer {
+        let weight = p.weight.unwrap_or(0.3);
+        let authorization = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+        let iris: Vec<String> = hits.iter().map(|(_, iri, _)| iri.clone()).collect();
+        let scores = judge_percentiles(&d, &p.judge, &prefer_axes, &iris, authorization).await?;
+        for (_, iri, h) in hits.iter_mut() {
+            let axes = scores.get(iri.as_str()).cloned().unwrap_or_default();
+            let pref = if axes.is_empty() {
+                h.unscored = true;
+                0.5
+            } else {
+                axes.values().sum::<f32>() / axes.len() as f32
+            };
+            h.preference = Some(pref);
+            h.axes = Some(axes);
+            h.score = fuse(h.relevance.unwrap_or(0.0), pref, weight);
+        }
+    } else {
+        for (_, _, h) in hits.iter_mut() {
+            h.score = h.relevance.unwrap_or(h.score);
+        }
+    }
+    let mut hits: Vec<Hit> = hits.into_iter().map(|(_, _, h)| h).collect();
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    hits.truncate(k);
     Ok(Json(SearchResponse { hits }))
 }
 
@@ -3026,4 +3281,41 @@ pub async fn serve(d: Shared) -> anyhow::Result<()> {
         s.pan.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod search_rerank_tests {
+    use super::*;
+
+    #[test]
+    fn candidates_come_from_rerank_then_prefer_and_never_fall_below_k() {
+        let r = RerankOpts { candidates: Some(80), ..Default::default() };
+        let p = PreferOpts { judge: "a/b".into(), axes: vec![], weight: None, candidates: Some(300) };
+        assert_eq!(candidate_count(10, None, None), 10);
+        assert_eq!(candidate_count(10, Some(&RerankOpts::default()), None), 24);
+        assert_eq!(candidate_count(10, Some(&r), Some(&p)), 80);
+        assert_eq!(candidate_count(10, None, Some(&p)), 300);
+        assert_eq!(candidate_count(10, Some(&RerankOpts { candidates: Some(5000), ..Default::default() }), None), 100);
+        assert_eq!(candidate_count(70, Some(&RerankOpts { candidates: Some(20), ..Default::default() }), None), 70);
+    }
+
+    #[test]
+    fn relevance_by_place_runs_from_one_to_zero_and_the_blend_is_linear() {
+        assert_eq!(rank_relevance(0, 1), 1.0);
+        assert_eq!(rank_relevance(0, 5), 1.0);
+        assert_eq!(rank_relevance(4, 5), 0.0);
+        assert_eq!(rank_relevance(2, 5), 0.5);
+        assert_eq!(fuse(0.8, 0.2, 0.0), 0.8);
+        assert_eq!(fuse(0.8, 0.2, 1.0), 0.2);
+        assert!((fuse(0.8, 0.2, 0.25) - 0.65).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_plain_names_reach_the_punctum_query() {
+        assert!(safe_name("7r1pl3f0rc3/w4r3z-on-claude-opus-5-5"));
+        assert!(safe_name("emotional-intensity"));
+        for bad in ["", "a\" } DROP", "a b", "x>", "a\\nb"] {
+            assert!(!safe_name(bad), "{bad}");
+        }
+    }
 }

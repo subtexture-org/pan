@@ -785,7 +785,35 @@ Other fields:
 The answer is `{"hits": [{"id": "<pan/Image/x>", "score": 0.93}]}`, the
 score being cosine similarity. Only images that already have a vector can be
 hits. A search by text fails with 503 while the embed endpoint is down,
-since the vector has to come from the same model as the index.
+since the vector has to come from the same model as the index. A search by
+text in another index uses the model that built that index; an index whose
+model takes no text is searched by `vector` or `like`.
+
+#### Looking again: `rerank` and `prefer`
+
+Two optional blocks take the nearest hits and order them again.
+
+- `rerank`: `{"candidates": 24, "instruction": "...", "image_tokens": 256}`.
+  The nearest `candidates` hits (default 24, at most 100) are sent with the
+  text query to the reranker named by `rerank:` in `config.yml`, which
+  reads the query against each image and gives each a relevance score from
+  0 to 1. Text queries only. Each image costs the reranker roughly a
+  second; `image_tokens` (64 to 1280, server default 512) sets how finely
+  it looks, and 256 is about twice as fast.
+- `prefer`: `{"judge": "org/store", "axes": ["aesthetic"], "weight": 0.3}`.
+  For each candidate `pand` reads the Punctum judge's percentile on each
+  axis (default axis `punctum`) and takes their mean as the preference. The
+  final score is `(1 - weight) * relevance + weight * preference`. The read
+  is made with the caller's own token, so a judge the caller may not read
+  is refused. Without `rerank`, relevance is the hit's place among the
+  candidates (1 for the nearest, 0 for the last), and `candidates` (default
+  50, at most 1000) sets how many are weighed.
+
+With either block, each hit also carries `relevance`, and with `prefer`,
+`preference`, `axes` (the percentile on each axis) and `unscored: true`
+when the judge has scored the image on none of the axes; such an image
+counts as 0.5. `score` is then the final score, and the best `k` are
+returned.
 
 ### Vectors
 

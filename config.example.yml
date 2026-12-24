@@ -76,3 +76,9 @@ models:
     min_confidence: 0.4
     polygon_verts: 16
     enabled: true
+
+# The reranker a search may ask for (`"rerank": {...}` on POST /pan/search).
+# Not a stage: it is called only by a search, and nothing is stored.
+# rerank:
+#   url: http://127.0.0.1:7406/percept/rerank
+#   model: Qwen/Qwen3-VL-Reranker-2B
