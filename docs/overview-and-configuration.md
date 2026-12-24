@@ -793,11 +793,13 @@ model takes no text is searched by `vector` or `like`.
 
 Two optional blocks take the nearest hits and order them again.
 
-- `rerank`: `{"candidates": 50, "instruction": "..."}`. The nearest
-  `candidates` hits (default 50, at most 200) are sent with the text query
-  to the reranker named by `rerank:` in `config.yml`, which reads the query
-  against each image and gives each a relevance score from 0 to 1. Text
-  queries only.
+- `rerank`: `{"candidates": 24, "instruction": "...", "image_tokens": 256}`.
+  The nearest `candidates` hits (default 24, at most 100) are sent with the
+  text query to the reranker named by `rerank:` in `config.yml`, which
+  reads the query against each image and gives each a relevance score from
+  0 to 1. Text queries only. Each image costs the reranker roughly a
+  second; `image_tokens` (64 to 1280, server default 512) sets how finely
+  it looks, and 256 is about twice as fast.
 - `prefer`: `{"judge": "org/store", "axes": ["aesthetic"], "weight": 0.3}`.
   For each candidate `pand` reads the Punctum judge's percentile on each
   axis (default axis `punctum`) and takes their mean as the preference. The

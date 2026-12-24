@@ -400,12 +400,16 @@ impl ModelClient {
         t: &Target,
         query: &str,
         instruction: Option<&str>,
+        image_tokens: Option<u32>,
         documents: &[(Vec<u8>, String)],
         meter: &Meter,
     ) -> std::result::Result<(Vec<f32>, serde_json::Map<String, serde_json::Value>), CallError> {
         let mut form = Form::new().text("query", query.to_string());
         if let Some(i) = instruction {
             form = form.text("instruction", i.to_string());
+        }
+        if let Some(t) = image_tokens {
+            form = form.text("max_image_tokens", t.to_string());
         }
         let mut size = query.len() as u64;
         for (bytes, media_type) in documents {

@@ -292,12 +292,18 @@ pub struct SearchBody {
 
 #[derive(Deserialize, ToSchema, Default)]
 pub struct RerankOpts {
-    /// How many of the nearest hits to look at again; default 50, at most
-    /// 200. The answer is still the best `k` of them.
+    /// How many of the nearest hits to look at again; default 24, at most
+    /// 100. The answer is still the best `k` of them. Each image costs the
+    /// reranker about a second, so keep this small for a search someone is
+    /// waiting on.
     pub candidates: Option<usize>,
     /// What the reranker is told it is looking for; the server's default
     /// when absent.
     pub instruction: Option<String>,
+    /// How finely the reranker looks at each image, 64 to 1280 image
+    /// tokens; the server's default (512) when absent. 256 is about twice
+    /// as fast.
+    pub image_tokens: Option<u32>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -370,7 +376,7 @@ pub struct Hit {
 /// The candidates to look at again: rerank wins, then prefer, else `k`.
 fn candidate_count(k: usize, rerank: Option<&RerankOpts>, prefer: Option<&PreferOpts>) -> usize {
     let n = if let Some(r) = rerank {
-        r.candidates.unwrap_or(50).min(200)
+        r.candidates.unwrap_or(24).min(100)
     } else if let Some(p) = prefer {
         p.candidates.unwrap_or(50).min(1000)
     } else {
@@ -1974,6 +1980,11 @@ async fn search(
     if body.rerank.is_some() && body.text.is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "rerank needs a text query".into()));
     }
+    if let Some(t) = body.rerank.as_ref().and_then(|r| r.image_tokens) {
+        if !(64..=1280).contains(&t) {
+            return Err(ApiError::new(StatusCode::BAD_REQUEST, "rerank image_tokens must be 64 to 1280".into()));
+        }
+    }
     let rerank_ep = match &body.rerank {
         Some(_) => Some(d.cfg.rerank.clone().ok_or_else(|| {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "rerank needs a `rerank:` block in config.yml, and there is none".into())
@@ -2100,7 +2111,8 @@ async fn search(
         d.counters.model_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let target = super::client::Target { url: ep.url.clone(), auth: None };
         let instruction = body.rerank.as_ref().and_then(|r| r.instruction.as_deref());
-        let result = d.client.rerank(&target, query, instruction, &docs, &meter).await;
+        let image_tokens = body.rerank.as_ref().and_then(|r| r.image_tokens);
+        let result = d.client.rerank(&target, query, instruction, image_tokens, &docs, &meter).await;
         if let Some(m) = meter.take() {
             let error = result.as_ref().err().map(|e| e.to_string());
             d.calls.record(&CallLine {
@@ -3277,14 +3289,14 @@ mod search_rerank_tests {
 
     #[test]
     fn candidates_come_from_rerank_then_prefer_and_never_fall_below_k() {
-        let r = RerankOpts { candidates: Some(80), instruction: None };
+        let r = RerankOpts { candidates: Some(80), ..Default::default() };
         let p = PreferOpts { judge: "a/b".into(), axes: vec![], weight: None, candidates: Some(300) };
         assert_eq!(candidate_count(10, None, None), 10);
-        assert_eq!(candidate_count(10, Some(&RerankOpts::default()), None), 50);
+        assert_eq!(candidate_count(10, Some(&RerankOpts::default()), None), 24);
         assert_eq!(candidate_count(10, Some(&r), Some(&p)), 80);
         assert_eq!(candidate_count(10, None, Some(&p)), 300);
-        assert_eq!(candidate_count(10, Some(&RerankOpts { candidates: Some(5000), instruction: None }), None), 200);
-        assert_eq!(candidate_count(70, Some(&RerankOpts { candidates: Some(20), instruction: None }), None), 70);
+        assert_eq!(candidate_count(10, Some(&RerankOpts { candidates: Some(5000), ..Default::default() }), None), 100);
+        assert_eq!(candidate_count(70, Some(&RerankOpts { candidates: Some(20), ..Default::default() }), None), 70);
     }
 
     #[test]
