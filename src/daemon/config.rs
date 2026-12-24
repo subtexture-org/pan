@@ -163,7 +163,23 @@ struct ConfigYml {
     /// How many days a deleted media object stays in the trash before pand
     /// removes it for good. Absent = 30.
     trash_keep_days: Option<u32>,
+    /// The reranker a search may ask for. Not a stage: nothing is stored,
+    /// it is called only when a search asks for it. Absent = no reranking.
+    rerank: Option<RerankEndpoint>,
 }
+
+/// A reranker: a query and a list of images in, one relevance score per
+/// image out.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RerankEndpoint {
+    pub url: String,
+    /// The model the server must answer with; an answer naming another is
+    /// refused.
+    pub model: String,
+}
+
+/// Where punctumd answers when nothing says otherwise.
+pub const DEFAULT_PUNCTUM_PORT: u16 = 7404;
 
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -191,6 +207,10 @@ pub struct DaemonConfig {
     /// Days a deleted media object stays in a store's trash: a short time
     /// to get back what should not have gone.
     pub trash_keep_days: u32,
+    pub rerank: Option<RerankEndpoint>,
+    /// punctumd, read for a judge's preference scores when a search asks
+    /// to weigh them in.
+    pub punctum_url: String,
 }
 
 /// Pan's own folder, `~/.config/pan`: the standalone config file, the
@@ -435,6 +455,9 @@ impl DaemonConfig {
                 }
                 cfg.port = port;
             }
+            if let Some(port) = shared_port(&paths.global_config_file(), "punctum")? {
+                cfg.punctum_url = format!("http://127.0.0.1:{port}");
+            }
             // The shared registry's Pan stores, after the ones the file lists.
             for store in registered_stores(&paths.stores_registry_file()) {
                 let listed = |p: &PathBuf| p.canonicalize().ok() == store.canonicalize().ok();
@@ -598,6 +621,8 @@ impl DaemonConfig {
             path: path.to_path_buf(),
             identity,
             trash_keep_days: yml.trash_keep_days.unwrap_or(crate::trash::DEFAULT_KEEP_DAYS),
+            rerank: yml.rerank,
+            punctum_url: format!("http://127.0.0.1:{DEFAULT_PUNCTUM_PORT}"),
             stores,
             default: yml.default.map(|p| expand_home(&p)),
             media_volume: yml.media_volume.map(|p| expand_home(&p)),
