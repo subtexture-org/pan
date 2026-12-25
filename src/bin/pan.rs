@@ -87,6 +87,18 @@ fn usage() -> ! {
                been deleted is named, not remade.\n  \
            pan trash empty <org/store>\n      \
                Remove everything in one store's trash from disk now. No undo.\n  \
+           pan import <org/store> <folder|file.parquet> [--set <id>] [--limit N] [--shuffle]\n      \
+                      [--image COL] [--title COL] [--description COL]\n      \
+               Put many pictures in the Pan: every image in a folder (walked\n      \
+               in name order), or every row of Parquet files (a .parquet file,\n      \
+               or a folder holding any) such as Hugging Face datasets ship. The\n      \
+               image column (default image) holds bytes or a struct with a\n      \
+               bytes field; the title and description columns, when the file\n      \
+               has them, become pan:title and pan:description. A picture the\n      \
+               store already holds is passed over, so a run can be repeated or\n      \
+               picked up again. --set puts every picture in that set, made if\n      \
+               missing. --limit stops after N new pictures. --shuffle takes them\n      \
+               in random order (Parquet: files, row groups and rows in each).\n  \
            pan export <org/store> <pan/ImageSet/id> <to-org/store> [--limit N] [--dry-run]\n      \
                Copy a set's images into another store whole: the picture, its\n      \
                thumbnail, captions and every other record, and every vector, so\n      \
@@ -841,6 +853,120 @@ fn main() -> Result<()> {
                 }
                 _ => usage(),
             }
+        }
+        "import" => {
+            let mut opts = std::collections::HashMap::new();
+            let mut shuffle = false;
+            let mut words = Vec::new();
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--shuffle" => shuffle = true,
+                    "--set" | "--limit" | "--image" | "--title" | "--description" => {
+                        opts.insert(a.trim_start_matches('-').to_string(), it.next().cloned().unwrap_or_else(|| usage()));
+                    }
+                    _ => words.push(a.clone()),
+                }
+            }
+            let [store, path] = words.as_slice() else { usage() };
+            let limit: Option<usize> = opts.get("limit").map(|n| n.parse().unwrap_or_else(|_| usage()));
+            let mut columns = pan::import::Columns::default();
+            for (k, slot) in [("image", &mut columns.image), ("title", &mut columns.title), ("description", &mut columns.description)] {
+                if let Some(v) = opts.get(k) {
+                    *slot = v.clone();
+                }
+            }
+            let source = pan::import::source_of(std::path::Path::new(path))?;
+            let set = opts.get("set").cloned();
+            if let Some(id) = &set {
+                let got = c.get(format!("{base}/{store}/imagesets/{}", encode_id(id))).send().map_err(not_running)?;
+                if got.status() == reqwest::StatusCode::NOT_FOUND {
+                    check(c.post(format!("{base}/{store}/imagesets")).json(&serde_json::json!({ "id": id })).send().map_err(not_running)?)?;
+                    eprintln!("made the set <pan/ImageSet/{id}> in {store}");
+                } else {
+                    check(got)?;
+                }
+            }
+            let (mut stored, mut already) = (0usize, 0usize);
+            let skipped = std::cell::Cell::new(0usize);
+            let mut members: Vec<String> = Vec::new();
+            let add_members = |members: &mut Vec<String>| -> Result<()> {
+                if let (Some(id), false) = (&set, members.is_empty()) {
+                    check(
+                        c.post(format!("{base}/{store}/imagesets/{}/add", encode_id(id)))
+                            .json(&serde_json::json!({ "media": members }))
+                            .send()
+                            .map_err(not_running)?,
+                    )?;
+                    members.clear();
+                }
+                Ok(())
+            };
+            pan::import::each_picture(
+                &source,
+                &columns,
+                shuffle,
+                |p| {
+                    let Some(media_type) = image::guess_format(&p.bytes).ok().map(|f| f.to_mime_type()) else {
+                        eprintln!("skipped {}: not a picture Pan reads", p.label);
+                        skipped.set(skipped.get() + 1);
+                        return Ok(true);
+                    };
+                    let resp = c
+                        .post(format!("{base}/{store}/media?if_new=true"))
+                        .header(reqwest::header::CONTENT_TYPE, media_type)
+                        .body(p.bytes)
+                        .send()
+                        .map_err(not_running)?;
+                    let v = match check(resp) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("skipped {}: {e}", p.label);
+                            skipped.set(skipped.get() + 1);
+                            return Ok(true);
+                        }
+                    };
+                    let id = v.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                    let was_there = v.get("already").and_then(|x| x.as_bool()).unwrap_or(false);
+                    if was_there {
+                        already += 1;
+                    } else {
+                        stored += 1;
+                        let mut fields = serde_json::Map::new();
+                        if let Some(t) = &p.title {
+                            fields.insert("title".into(), t.clone().into());
+                        }
+                        if let Some(d) = &p.description {
+                            fields.insert("description".into(), d.clone().into());
+                        }
+                        if !fields.is_empty() {
+                            let url = format!("{base}/media/{}/set?store={store}", encode_id(&id));
+                            if let Err(e) = check(c.post(url).json(&fields).send().map_err(not_running)?) {
+                                eprintln!("{} stored as {id}, but its title and description were not: {e}", p.label);
+                            }
+                        }
+                    }
+                    members.push(id);
+                    if members.len() >= 500 {
+                        add_members(&mut members)?;
+                    }
+                    if (stored + already) % 100 == 0 {
+                        eprintln!("{stored} stored, {already} already there, {} skipped", skipped.get());
+                    }
+                    Ok(limit.is_none_or(|n| stored < n))
+                },
+                |label, why| {
+                    eprintln!("skipped {label}: {why}");
+                    skipped.set(skipped.get() + 1);
+                },
+            )?;
+            add_members(&mut members)?;
+            println!(
+                "{stored} pictures stored in {store}, {already} already there, {} skipped{}",
+                skipped.get(),
+                set.as_ref().map(|s| format!("; all in <pan/ImageSet/{s}>")).unwrap_or_default()
+            );
+            Ok(())
         }
         "export" => {
             let mut limit: Option<usize> = None;

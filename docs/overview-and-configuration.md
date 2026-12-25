@@ -607,6 +607,29 @@ data. Move the box to the end (exiftool does this) and deliver again.
 answering `206` with `Content-Range`, which is how a browser's player seeks.
 Videos do not go through the stages.
 
+### Importing many pictures
+
+`pan import <org/store> <folder|file.parquet>` puts many pictures in a
+store. A folder is walked for images (png, jpg, jpeg, webp, gif, tif,
+tiff) in name order, hidden files left out. A `.parquet` file, or a folder
+holding any, is read row by row, as Hugging Face datasets ship: the image
+column (`--image`, default `image`) holds the picture as bytes or as a
+struct with a `bytes` field, and the title and description columns
+(`--title`, `--description`, default `title` and `description`) become
+`pan:title` and `pan:description` when the file has them. A row with no
+picture is named and passed over.
+
+Each picture is sent with `POST /pan/{org}/{store}/media?if_new=true`. A
+store that already holds the same picture, the same `pan:imageSha256Hash`,
+stores nothing and answers `200` with the one it holds and
+`"already": true`; a new one is stored and answered `201` as usual. So an
+import can be stopped and run again, and a picture never lands twice.
+
+`--set <id>` puts every picture, new or already there, in that set, made
+when missing. `--limit N` stops after N new pictures. `--shuffle` takes
+them in random order: a folder's files, or Parquet's files, row groups and
+the rows in each, so no more than one row group is held in memory.
+
 ### Copying a set into another store
 
 `POST /pan/{org}/{store}/imagesets/{id}/export` with
