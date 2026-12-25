@@ -127,7 +127,7 @@ impl Pan {
         self.plan(id, None, None).map(|(plan, _)| plan)
     }
 
-    fn plan(&self, id: &str, by: Option<&str>, through: Option<&str>) -> Result<(Trashed, crate::Belongings)> {
+    pub(crate) fn plan(&self, id: &str, by: Option<&str>, through: Option<&str>) -> Result<(Trashed, crate::Belongings)> {
         let own = self.belongings(id)?;
         let id = bare_id(own.subject.as_str());
         // Which indexes hold a vector for it: its own id for an embedding,

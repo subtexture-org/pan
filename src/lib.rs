@@ -43,6 +43,7 @@ pub mod convert;
 pub mod daemon;
 pub mod depth;
 pub mod enrich;
+pub mod export;
 pub mod face;
 pub mod video;
 pub mod facts;
@@ -2559,7 +2560,7 @@ impl Pan {
     }
 
     /// Note a write. What `changes()` reports moved.
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.changes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
