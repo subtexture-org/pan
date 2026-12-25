@@ -827,8 +827,11 @@ Other fields:
 - `where`: optional SPARQL patterns constraining `?s`, the image, with
   `pan:`, `copia:` and `git-lex:` declared. It runs first and the ranking
   happens among the images it admits. For example
-  `"where": "?s pan:relatedToId <https://subtexture.org/pan/ImageSet/x> ."`
-  searches inside one set. Without `where` there is no graph pass.
+  `"where": "?s pan:relatedToId <https://subtexture.org/acme/photos/pan/ImageSet/x> ."`
+  searches inside one set of the store `acme/photos`. The set's IRI is
+  under its store's root, the same root as the store's images; a store
+  with no owner in `.lex/repo.yml` uses `https://subtexture.org/`.
+  Without `where` there is no graph pass.
 - `k`: how many hits, default 10.
 - `index`: the vector index to search, named by its model. Default: the
   configured embed model.
