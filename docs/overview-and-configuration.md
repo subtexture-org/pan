@@ -680,8 +680,11 @@ A trash folder holds `trashed.json` (what it was, when, who), `statements.nq`
 Every route begins `/pan`. `http://127.0.0.1:7403/pan/swagger-ui` is the
 interactive reference, and `/pan/api-docs/openapi.json` the OpenAPI
 document. A route with `{org}/{store}` names one store. A route with
-`/media/{id}` takes a bare id or the bracket form, and `pand` finds the
-store.
+`/media/{id}` takes a bare id, the bracket form or the full IRI, and `pand`
+finds the store. An id can be in more than one store, since a copied set
+keeps its ids; then `?store=org/name` says which, and a full IRI picks the
+store whose addresses it carries. Without either, such an id is answered
+`400 ambiguous`, naming the stores.
 
 | Route | What it does |
 |---|---|

@@ -229,6 +229,31 @@ impl Daemon {
 
     /// Find which store holds a media id (ids are random per store; a hit in
     /// more than one store is reported, not silently first-wins).
+    pub fn locate_given(&self, given: &str) -> Result<Option<Arc<StoreHandle>>> {
+        let id = crate::bare_id(given);
+        let mut found: Vec<Arc<StoreHandle>> = Vec::new();
+        for s in &self.stores {
+            if let Some(subject) = s.pan.subject_for(&id)? {
+                // A full IRI names its store by the root it begins with.
+                if given.starts_with("https://") && subject.as_str() != given.trim() {
+                    continue;
+                }
+                found.push(s.clone());
+            }
+        }
+        match found.len() {
+            0 => Ok(None),
+            1 => Ok(found.pop()),
+            n => {
+                let names: Vec<&str> = found.iter().map(|s| s.entry.id.as_str()).collect();
+                Err(anyhow!(
+                    "id {id} exists in {n} stores ({}) — ambiguous; add ?store=<org/name> to say which",
+                    names.join(", ")
+                ))
+            }
+        }
+    }
+
     pub fn locate(&self, media_id: &str) -> Result<Option<Arc<StoreHandle>>> {
         let mut found: Vec<Arc<StoreHandle>> = Vec::new();
         for s in &self.stores {
