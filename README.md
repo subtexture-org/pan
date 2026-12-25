@@ -144,7 +144,7 @@ Quote it in the shell, because `<` and `>` are shell characters.
 ## The `pan` commands
 
 Run `pan` alone for the full help. `<org/store>` names a store the way
-`pan stores` lists it; leave it out to use the default store.
+`pan store list` lists it; leave it out to use the default store.
 
 | Command | What it does |
 |---|---|
@@ -156,7 +156,9 @@ Run `pan` alone for the full help. `<org/store>` names a store the way
 | `pan redo <id> <stage>` | Forget one stage's result for one image so the stage runs again |
 | `pan sparql [<org/store>] "<sparql>"` | Run SPARQL against one store's graph |
 | `pan query ['<id>' [name=value …]]` | Run a stored query by its id |
-| `pan stores` | List the stores `pand` serves |
+| `pan store list` | List the stores `pand` serves |
+| `pan store add [<path>]` | Set a store up and have `pand` serve it |
+| `pan store remove <org/store>` | Stop serving a store; its folder stays |
 | `pan imageset create\|set\|list\|show\|add\|remove\|delete` | Work with sets of images |
 | `pan videoset create\|set\|list\|show\|add\|remove\|delete` | The same for sets of videos |
 | `pan delete-plan <id> …` | Show what a delete would move to the trash; changes nothing |

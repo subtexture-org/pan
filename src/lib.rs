@@ -45,6 +45,7 @@ pub mod depth;
 pub mod enrich;
 pub mod export;
 pub mod import;
+pub mod setup;
 pub mod face;
 pub mod video;
 pub mod facts;

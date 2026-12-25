@@ -316,38 +316,50 @@ fn repo_yml_of(store_root: &Path) -> Option<PathBuf> {
     Some(store_root.parent()?.join(".lex").join("repo.yml"))
 }
 
-/// The root and visibility a store's repo declares. The store is
-/// `<repo>/.pan`, and `<repo>/.lex/repo.yml` names `squad:` and `username:`;
-/// when both are there and both pass [`valid_username`] the root is
-/// `https://subtexture.org/{squad}/{username}/`, otherwise `https://subtexture.org/`.
+/// The root, owners and readers a store declares, from one of two files.
+///
+/// A soul's store is `<repo>/.pan`, and `<repo>/.lex/repo.yml` speaks for it:
+/// when `squad:` and `username:` are there and both pass [`valid_username`]
+/// the root is `https://subtexture.org/{squad}/{username}/`.
+///
+/// Any other store speaks for itself in its own `pan.yml`, with `org:` and
+/// `storage_id:` in place of `squad:` and `username:`. `default/default`,
+/// the standalone Pan's own store, keeps the platform root.
+///
+/// Either way, with neither name the root is `https://subtexture.org/`, and
+/// the access keys are the same:
 /// `visibility:` is `private`, `shared` or `public`, `private` when absent;
 /// any other value is an error naming the file and the value.
 /// `readable_by:` lists whom a shared store is shared with, each the address
 /// of a soul (`https://subtexture.org/{squad}/{user}/soul/Soul/{user}`) or of a
-/// whole squad (`https://subtexture.org/{squad}`). Both keys may instead sit in
-/// an `access:` block. `owners:`, at the top or in `access:` too, lists souls
-/// who read and write the store as its own soul does, each a soul's address.
+/// whole squad (`https://subtexture.org/{squad}`). `owners:` lists souls who
+/// read and write the store as its own soul does, each a soul's address. The
+/// three may instead sit in an `access:` block.
 ///
 /// A missing file declares nothing. A file that is not YAML is warned about
 /// and declares nothing, as git-lex treats it.
 pub fn declared_at(store_root: &Path) -> Result<Declared> {
+    if let Some(path) = repo_yml_of(store_root).filter(|p| p.is_file()) {
+        return declared_in(&path, "squad", "username");
+    }
+    declared_in(&store_root.join("pan.yml"), "org", "storage_id")
+}
+
+fn declared_in(path: &Path, org_key: &str, name_key: &str) -> Result<Declared> {
     let nothing = Declared { addresses: Addresses::unscoped(), visibility: Visibility::Private, readable_by: Vec::new(), owners: Vec::new() };
-    let Some(path) = repo_yml_of(store_root) else {
-        return Ok(nothing);
-    };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
+    let Ok(raw) = std::fs::read_to_string(path) else {
         return Ok(nothing);
     };
     let yml: serde_yaml::Value = match serde_yaml::from_str(&raw) {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!(file = %path.display(), "repo.yml is not valid YAML ({e}); the store is opened as one with no squad and username");
+            tracing::warn!(file = %path.display(), "not valid YAML ({e}); the store is opened with the platform root and no access rules");
             return Ok(nothing);
         }
     };
     let text = |key: &str| yml.get(key).and_then(|v| v.as_str()).map(str::trim);
-    // `visibility:` and `readable_by:` sit at the top of the file, or in an
-    // `access:` block; the top of the file is read first.
+    // The access keys sit at the top of the file, or in an `access:` block;
+    // the top of the file is read first.
     let access = yml.get("access").filter(|a| a.is_mapping());
     let stated = |key: &str| yml.get(key).or_else(|| access.and_then(|a| a.get(key)));
     // A list may be written as one address or as a sequence of them.
@@ -381,8 +393,9 @@ pub fn declared_at(store_root: &Path) -> Result<Declared> {
             }
         },
     };
-    let addresses = match (text("squad"), text("username")) {
-        (Some(squad), Some(user)) => Addresses::scoped(squad, user).unwrap_or_else(Addresses::unscoped),
+    let addresses = match (text(org_key), text(name_key)) {
+        (Some(crate::config::DEFAULT_ORG), Some(crate::config::DEFAULT_STORAGE_ID)) => Addresses::unscoped(),
+        (Some(org), Some(name)) => Addresses::scoped(org, name).unwrap_or_else(Addresses::unscoped),
         _ => Addresses::unscoped(),
     };
     Ok(Declared { addresses, visibility, readable_by, owners })
@@ -510,6 +523,36 @@ mod tests {
         // A store that is not <repo>/.pan reads no repo.yml at all.
         write("squad: mysquad\nusername: alice\n");
         assert_eq!(declared_at(&soul.join("elsewhere")).unwrap().addresses, Addresses::unscoped());
+    }
+
+    #[test]
+    fn a_store_outside_a_soul_declares_itself_in_its_own_pan_yml() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("photos").join(".pan");
+        std::fs::create_dir_all(&store).unwrap();
+        let write = |text: &str| std::fs::write(store.join("pan.yml"), text).unwrap();
+
+        write("org: mysquad\nstorage_id: alice\nvisibility: shared\nowners:\n  - https://subtexture.org/mysquad/bob/soul/Soul/bob\nreadable_by: https://subtexture.org/mysquad\n");
+        let d = declared_at(&store).unwrap();
+        assert_eq!(d.addresses, scoped());
+        assert_eq!(d.visibility, Visibility::Shared);
+        assert_eq!(d.owners, vec!["https://subtexture.org/mysquad/bob/soul/Soul/bob".to_string()]);
+        assert_eq!(d.readable_by, vec!["https://subtexture.org/mysquad".to_string()]);
+
+        // The standalone Pan's own store keeps the platform root.
+        write("org: default\nstorage_id: default\n");
+        assert_eq!(declared_at(&store).unwrap().addresses, Addresses::unscoped());
+        // So does one with no org, or a name that cannot be a root.
+        write("storage_id: alice\n");
+        assert_eq!(declared_at(&store).unwrap().addresses, Addresses::unscoped());
+        write("org: mysquad\nstorage_id: Not_Valid\n");
+        assert_eq!(declared_at(&store).unwrap().addresses, Addresses::unscoped());
+
+        // A soul's repo.yml, when there is one, speaks instead.
+        std::fs::create_dir_all(dir.path().join("photos/.lex")).unwrap();
+        std::fs::write(dir.path().join("photos/.lex/repo.yml"), "squad: other\nusername: carol\n").unwrap();
+        write("org: mysquad\nstorage_id: alice\n");
+        assert_eq!(declared_at(&store).unwrap().addresses, Addresses::scoped("other", "carol").unwrap());
     }
 }
 

@@ -54,7 +54,7 @@ The daemon's log is printed in the terminal that started it and appended to
 ## The `pan` commands
 
 `pan` talks to a running `pand`. Run `pan` alone for its full help.
-`<org/store>` names a store the way `pan stores` lists it; without it a
+`<org/store>` names a store the way `pan store list` lists it; without it a
 command uses the default store. `<pan/Video/id>` works wherever
 `<pan/Image/id>` does, except for `pan redo`.
 
@@ -68,7 +68,9 @@ command uses the default store. `<pan/Video/id>` works wherever
 | `pan redo <id> <stage>` | Run one stage again for one image. |
 | `pan sparql [<org/store>] "<sparql>"` | Run SPARQL against one store's graph. `pan:` is declared for you. |
 | `pan query ['<id>' [name=value …]]` | Run a stored query by its id. Alone, list them. |
-| `pan stores` | List the stores `pand` serves, with the default marked. |
+| `pan store list` | List the stores `pand` serves, with the default marked. |
+| `pan store add [<path>] [--org …] [--name …] …` | Set a store up and have `pand` serve it. See [Setting up a store](#setting-up-a-store). |
+| `pan store remove <org/store>` | Stop serving a store. Its folder is left as it is. |
 | `pan imageset create [<org/store>] [<id>] "<description>"` | Start a set of images. |
 | `pan imageset set <set id> title="…" createdDate=<date> description="…"` | Change a set's title, date or description. |
 | `pan imageset list [<org/store>]` | The sets in one store. |
@@ -145,7 +147,7 @@ digits 2 to 7, and refuses any id outside that set wherever one is given.
 ### How a store is named
 
 Every store has an org and a name. Together, `org/name`, they are the
-store's id: what the routes, the logs, `pan stores` and the folder on a
+store's id: what the routes, the logs, `pan store list` and the folder on a
 media volume call it. Ids must be unique on a machine.
 
 - A **plain folder** takes its org from `org:` and its name from
@@ -160,12 +162,59 @@ media volume call it. Ids must be unique on a machine.
 
 ### Addresses
 
-Every address in a store begins with the store's root. A store with no
-squad and user has the root `https://subtexture.org/`, so an image is
-`https://subtexture.org/pan/Image/abcd2345`. A soul's store has the root
-`https://subtexture.org/{squad}/{user}/`. The short form `<pan/Image/abcd2345>`
+Every address in a store begins with the store's root. A soul's store has
+the root `https://subtexture.org/{squad}/{user}/`, and a plain folder whose
+`pan.yml` names an org and a name has `https://subtexture.org/{org}/{name}/`,
+when both are lower-case letters and digits with at least one letter after
+`f`. The standalone store, `default/default`, and any store whose names
+cannot be a root, has the root `https://subtexture.org/`, so an image is
+`https://subtexture.org/pan/Image/abcd2345`. The short form `<pan/Image/abcd2345>`
 is relative to the store's root and is what the commands, the HTTP answers
 and the XMP in the files use.
+
+### Setting up a store
+
+`pan store add [<path>]` sets a store up and lists it for `pand`; the path
+is the current folder when left out. What it does depends on the folder:
+
+- **A soul repository** (`.git` and `.lex/repo.yml`): the store is
+  `<repo>/.pan`, named by the repository. Its access rules stay in
+  `.lex/repo.yml`, which git-lex keeps, so `--org`, `--name` and the access
+  flags are refused. On a Subtexture machine a soul in the shared registry
+  needs nothing more than its `.pan` folder; any other soul is listed in
+  `pand`'s config.
+- **A folder that already holds a store** (a `pan.yml`, or a folder named
+  `.pan`): it is listed as it is.
+- **Any other folder**: a new store at `<folder>/.pan`, with a `pan.yml`
+  naming its org and name and who may use it, listed in `pand`'s config.
+
+| Flag | What it sets |
+|---|---|
+| `--org <squad>` and `--name <store>` | A new store's org and name. Lower-case letters and digits, with at least one letter after `f`, so the store gets its own root. |
+| `--owner <soul address>` | A soul who may read and write it, as its own soul would. Repeat for more. The machine's owner always may. |
+| `--visibility private\|shared\|public` | Who may read it; `private` when not given. |
+| `--reader <address>` | A soul or squad a shared store is shared with. Repeat for more. |
+| `--default` | Make it the store commands use when none is named. |
+| `--dry-run` | Print what it would do and change nothing. |
+| `--restart` | Restart `pand` afterwards so it serves the store at once. |
+
+Run at a terminal, it asks for anything a new store still needs, and asks
+before changing anything. Run from a script or an agent's shell, it never
+waits for an answer: a missing org or name stops it with the flag to pass,
+and the owner is the soul the command runs in. When the folder is inside a
+git repository whose `.gitignore` does not already keep the store's media
+out, it adds the line. In a soul's repository that is `git lex kit-update`'s
+job, so it warns instead.
+
+`pand`'s config is edited in place, with every comment kept and a copy of
+the old file left beside it. The changed file is checked before it is
+written. `pand` reads its stores when it starts, so the store is served
+after `pan daemon restart`, or at once with `--restart`.
+
+`pan store remove <org/store>` takes the store's line off `pand`'s config.
+Its folder and everything in it stay. The default store cannot be removed,
+and a soul `pand` serves through the shared registry is taken out with
+`subtexture store remove`.
 
 ### What is written into the file
 

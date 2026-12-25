@@ -1,5 +1,7 @@
 //! pan — the command line. A thin client of pand; it never touches a store's
-//! files or graph itself. Every answer it prints came from the graph.
+//! media or graph itself. Every answer it prints came from the graph. Only
+//! `pan store add` and `remove` write files: a store's folder and pan.yml,
+//! and pand's config.
 //!
 //!   pan put   [<org/store>] <file> [key=value …] → <pan/Image/id> or <pan/Video/id>; the fields set on it at once
 //!   pan info  <pan/Image/id>         → the facts the graph holds about it
@@ -7,7 +9,7 @@
 //!   pan get   [--thumbnail] <pan/Image/id> <file> → the file itself (or its thumbnail), written to <file>
 //!   pan query ['<id>' [name=value …]]  → run a STORED query by its id ('<soul/Query/x>'); alone, list them
 //!   pan sparql [<org/store>] "<sparql>" → W3C results JSON
-//!   pan stores                       → the stores this machine's pand manages
+//!   pan store list | add | remove    → the stores this machine's pand serves; set one up
 //!   pan set   <pan/Image/id> key=value … → write any fact pan.ttl declares on an image (rating=4 isPicked=true)
 //!   pan unset <pan/Image/id> key …       → remove them
 //!   pan redo  <pan/Image/id> embed
@@ -17,7 +19,7 @@
 //!   pan imageset add    <pan/ImageSet/id> <pan/Image/id>
 //!   pan imageset remove <pan/ImageSet/id> <pan/Image/id>
 //!
-//! `<org/store>` names a store the way `pan stores` lists it: a soul's is
+//! `<org/store>` names a store the way `pan store list` lists it: a soul's is
 //! squad/username (`mysquad/alice`), a machine with no squad has
 //! `default/default`; absent = pand's configured default. No flags.
 
@@ -30,7 +32,7 @@ fn usage() -> ! {
          USAGE:\n  \
            pan put   [<org/store>] <file> [key=value …]\n      \
                Put an image or a video in the Pan. The file is sent as it is;\n      \
-               <org/store> names the store the way `pan stores` lists it, for a\n      \
+               <org/store> names the store the way `pan store list` lists it, for a\n      \
                soul squad/username (mysquad/alice);\n      \
                without it the file lands in pand's default store. Each key=value\n      \
                sets one field on the new media once it is in, the same as\n      \
@@ -58,8 +60,19 @@ fn usage() -> ! {
                store when no store is named. pan: is declared for you, and a\n      \
                short address like <pan/Image/id> is read as that store's own,\n      \
                the same as in `pan info`.\n  \
-           pan stores\n      \
+           pan store list\n      \
                List the stores pand serves, with the default marked.\n  \
+           pan store add [<path>] [--org <squad>] [--name <store>] [--owner <soul>]…\n      \
+                         [--visibility private|shared|public] [--reader <address>]…\n      \
+                         [--default] [--dry-run] [--restart]\n      \
+               Set a store up and list it for pand. A soul repo's store is\n      \
+               <repo>/.pan, named by its .lex/repo.yml; any other folder gets a\n      \
+               new store at <path>/.pan with a pan.yml naming its org and name\n      \
+               and who may use it. At a terminal it asks for what is missing;\n      \
+               from a script it never asks, and needs --org and --name for a\n      \
+               new store. pand serves it after a restart (--restart does it).\n  \
+           pan store remove <org/store> [--restart]\n      \
+               Take a store off pand's list. Its folder is left as it is.\n  \
            pan daemon run | start | stop | restart | status [--json]\n      \
                Start, stop or ask after pand itself. `start` runs it in the\n      \
                background and returns once it answers. See `pand help`.\n  \
@@ -1019,29 +1032,252 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        "stores" => {
-            let v = check(
-                c.get(format!("{base}/stores"))
-                    .send()
-                    .map_err(not_running)?,
-            )?;
-            for s in v.as_array().into_iter().flatten() {
-                println!(
-                    "{}{}  {}",
-                    store_id_of(s).unwrap_or_else(|| "?".to_string()),
-                    if s.get("is_default")
-                        .and_then(|x| x.as_bool())
-                        .unwrap_or(false)
-                    {
-                        " (default)"
-                    } else {
-                        ""
-                    },
-                    s.get("root").and_then(|x| x.as_str()).unwrap_or("?"),
-                );
-            }
-            Ok(())
-        }
+        "store" => store_command(&base, &c, &rest),
+        // The old name of `pan store list`, kept for scripts.
+        "stores" => store_list(&base, &c),
         _ => usage(),
     }
 }
+
+/// `pan store list | add | remove`.
+fn store_command(base: &str, c: &reqwest::blocking::Client, rest: &[String]) -> Result<()> {
+    let Some((verb, args)) = rest.split_first() else { usage() };
+    match verb.as_str() {
+        "list" => store_list(base, c),
+        "add" => store_add(args),
+        "remove" => store_remove(args),
+        _ => usage(),
+    }
+}
+
+/// The stores pand serves, the default marked; from the files when pand is
+/// not running.
+fn store_list(base: &str, c: &reqwest::blocking::Client) -> Result<()> {
+    match c.get(format!("{base}/stores")).send() {
+        Ok(resp) => {
+            let v = check(resp)?;
+            for s in v.as_array().into_iter().flatten() {
+                let default = s.get("is_default").and_then(|x| x.as_bool()).unwrap_or(false);
+                println!(
+                    "{}{}  {}",
+                    store_id_of(s).unwrap_or_else(|| "?".to_string()),
+                    if default { " (default)" } else { "" },
+                    s.get("root").and_then(|x| x.as_str()).unwrap_or("?"),
+                );
+            }
+        }
+        Err(e) if e.is_connect() => {
+            let m = pan::setup::Machine::here()?;
+            println!("pand is not running; these are the stores it serves when it starts:");
+            for e in &m.served {
+                println!("{}  {}", e.id, e.root.display());
+            }
+        }
+        Err(e) => return Err(not_running(e)),
+    }
+    Ok(())
+}
+
+/// Whether a person is at the keyboard: questions are asked only then, and
+/// a command run from a script or an agent's shell never waits for one.
+fn at_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Ask on the terminal; an empty answer takes `default`.
+fn ask(question: &str, default: Option<&str>) -> Result<String> {
+    use std::io::Write;
+    match default {
+        Some(d) if !d.is_empty() => eprint!("{question} [{d}]: "),
+        _ => eprint!("{question}: "),
+    }
+    std::io::stderr().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    let line = line.trim();
+    Ok(if line.is_empty() { default.unwrap_or("").to_string() } else { line.to_string() })
+}
+
+fn confirm(question: &str) -> Result<bool> {
+    let a = ask(&format!("{question} [Y/n]"), None)?;
+    Ok(a.is_empty() || a.eq_ignore_ascii_case("y") || a.eq_ignore_ascii_case("yes"))
+}
+
+/// `--key value` or `--key=value`.
+fn flag_value<'a>(arg: &'a str, it: &mut std::slice::Iter<'a, String>, key: &str) -> Option<String> {
+    if arg == key {
+        return Some(it.next().cloned().unwrap_or_else(|| usage()));
+    }
+    arg.strip_prefix(key).and_then(|v| v.strip_prefix('=')).map(str::to_string)
+}
+
+fn store_add(args: &[String]) -> Result<()> {
+    let mut opts = pan::setup::AddOptions::default();
+    let (mut dry_run, mut restart) = (false, false);
+    let mut path: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = flag_value(a, &mut it, "--org") {
+            opts.org = Some(v);
+        } else if let Some(v) = flag_value(a, &mut it, "--name") {
+            opts.name = Some(v);
+        } else if let Some(v) = flag_value(a, &mut it, "--owner") {
+            opts.owners.push(v);
+        } else if let Some(v) = flag_value(a, &mut it, "--visibility") {
+            opts.visibility = Some(v);
+        } else if let Some(v) = flag_value(a, &mut it, "--reader") {
+            opts.readers.push(v);
+        } else {
+            match a.as_str() {
+                "--default" => opts.default = true,
+                "--dry-run" => dry_run = true,
+                "--restart" => restart = true,
+                s if s.starts_with("--") => usage(),
+                s if path.is_none() => path = Some(s.to_string()),
+                _ => usage(),
+            }
+        }
+    }
+    let path = std::path::PathBuf::from(path.unwrap_or_else(|| ".".into()));
+    let path = if path.is_absolute() { path } else { std::env::current_dir()?.join(path) };
+    let m = pan::setup::Machine::here()?;
+    let interactive = at_terminal();
+
+    // A new store that is not a soul's: what it is called and who may use
+    // it, asked for when a person is there to answer.
+    let root = pan::setup::store_root_for(&path);
+    let new_folder = !pan::setup::is_soul(&path) && !root.join("pan.yml").is_file();
+    let me = soul_names().ok();
+    if new_folder {
+        if interactive {
+            if opts.org.is_none() {
+                opts.org = Some(ask("Org (the squad the store belongs to)", me.as_ref().map(|(q, _)| q.as_str()))?);
+            }
+            if opts.name.is_none() {
+                let folder = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+                let guess = Some(folder.as_str()).filter(|f| pan::address::valid_username(f));
+                opts.name = Some(ask("Store name", guess)?);
+            }
+            if opts.owners.is_empty() {
+                let mine = me.as_ref().map(|(q, u)| pan::setup::soul_address(q, u));
+                let a = ask("Owners besides the machine's owner (soul addresses, comma-separated, - for none)", mine.as_deref())?;
+                opts.owners = a.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "-").map(str::to_string).collect();
+            }
+            if opts.visibility.is_none() {
+                opts.visibility = Some(ask("Visibility (private, shared or public)", Some("private"))?);
+            }
+            if opts.visibility.as_deref() == Some("shared") && opts.readers.is_empty() {
+                let a = ask("Shared with (soul or squad addresses, comma-separated)", None)?;
+                opts.readers = a.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+            }
+        } else if opts.owners.is_empty() {
+            // From a script or an agent's shell: the soul running it owns it.
+            if let Some((q, u)) = &me {
+                opts.owners.push(pan::setup::soul_address(q, u));
+            }
+        }
+    }
+
+    let plan = pan::setup::plan_add(&path, &opts, &m)?;
+    if plan.already {
+        println!("{} is already served from {}; nothing to do.", plan.id, plan.root.display());
+        return Ok(());
+    }
+    let kind = match plan.kind {
+        pan::setup::Kind::Soul => "a soul's store, named by its .lex/repo.yml",
+        pan::setup::Kind::Folder => "a store named by its own pan.yml",
+    };
+    println!("{}: {kind}, at {}", plan.id, plan.root.display());
+    if !plan.root.is_dir() {
+        println!("  make the folder");
+    }
+    if let Some(text) = &plan.pan_yml {
+        println!("  write pan.yml:");
+        for l in text.lines() {
+            println!("      {l}");
+        }
+    }
+    if let Some((file, line)) = &plan.gitignore {
+        println!("  add {line} to {}, so its media stays out of git", file.display());
+    }
+    match &plan.list {
+        Some(p) => println!("  list {} in {}", p.display(), m.config_file.display()),
+        None if !plan.root.is_dir() => println!("  nothing to list: the shared registry has this soul, and pand serves it once .pan exists"),
+        None => {}
+    }
+    if plan.set_default {
+        println!("  make it the default store");
+    }
+    if plan.soul_unignored {
+        println!("  WARNING: this repo does not ignore .pan/_ignore/, so its media would enter git. Run `git lex kit-update` in it first.");
+    }
+    if dry_run {
+        println!("(dry run: nothing was changed)");
+        return Ok(());
+    }
+    if interactive && !confirm("Go ahead?")? {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    for line in pan::setup::apply(&plan, &m)? {
+        println!("{line}");
+    }
+    open_after_change(restart)
+}
+
+fn store_remove(args: &[String]) -> Result<()> {
+    let mut restart = false;
+    let mut id = None;
+    for a in args {
+        match a.as_str() {
+            "--restart" => restart = true,
+            s if s.starts_with("--") => usage(),
+            s if id.is_none() => id = Some(s.to_string()),
+            _ => usage(),
+        }
+    }
+    let Some(id) = id else { usage() };
+    let m = pan::setup::Machine::here()?;
+    let line = pan::setup::plan_remove(&id, &m)?;
+    println!("take {line} off {}; the store's folder and everything in it stay", m.config_file.display());
+    if at_terminal() && !confirm("Go ahead?")? {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    pan::setup::apply_remove(&line, &m)?;
+    println!("{id} is no longer listed");
+    open_after_change(restart)
+}
+
+/// pand reads its stores when it starts: restart it, or say how.
+fn open_after_change(restart: bool) -> Result<()> {
+    let running = std::process::Command::new(pand_path())
+        .args(["daemon", "status"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !running {
+        println!("pand is not running; it picks this up when it starts (pan daemon start).");
+    } else if restart {
+        let ok = std::process::Command::new(pand_path()).args(["daemon", "restart"]).status()?.success();
+        if !ok {
+            bail!("pand did not restart; see `pan daemon status`");
+        }
+    } else {
+        println!("pand picks this up at its next start: pan daemon restart (or pass --restart).");
+    }
+    Ok(())
+}
+
+/// The pand installed beside this pan, or the one on the PATH.
+fn pand_path() -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .map(|p| p.with_file_name("pand"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("pand"))
+}
+

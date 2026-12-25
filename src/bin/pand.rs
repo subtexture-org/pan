@@ -109,7 +109,7 @@ fn help() -> String {
          `username:` lines in the soul's .lex/repo.yml. Any other store is a folder whose\n\
          own pan.yml says `org:` and `storage_id:`; each is `default` when not written, so\n\
          a Pan set up on its own serves default/default. Every command takes that same\n\
-         org/store. `pan stores` lists them while pand is running.\n\
+         org/store. `pan store list` lists them; `pan store add` sets one up.\n\
          \n\
          COMMANDS\n\
          \n  \

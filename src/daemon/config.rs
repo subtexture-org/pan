@@ -249,6 +249,11 @@ fn config_file_among(paths: Option<&tessera::SubtexturePaths>, own: &Path) -> Pa
 /// so pand never starts a store in a repo that did not ask for one; a new
 /// store is started by listing its folder under `stores` once.
 pub fn registered_stores(registry: &Path) -> Vec<PathBuf> {
+    registry_paths(registry).into_iter().filter(|p| p.join(".pan").is_dir()).collect()
+}
+
+/// Every folder the shared registry lists, Pan's or not.
+pub fn registry_paths(registry: &Path) -> Vec<PathBuf> {
     #[derive(Deserialize)]
     struct Registry {
         #[serde(default)]
@@ -262,12 +267,7 @@ pub fn registered_stores(registry: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
     match toml::from_str::<Registry>(&raw) {
-        Ok(r) => r
-            .stores
-            .into_iter()
-            .map(|s| expand_home(&s.path))
-            .filter(|p| p.join(".pan").is_dir())
-            .collect(),
+        Ok(r) => r.stores.into_iter().map(|s| expand_home(&s.path)).collect(),
         Err(e) => {
             tracing::warn!(file = %registry.display(), error = %e, "the shared store registry could not be read; serving only the stores the config lists");
             Vec::new()
@@ -298,7 +298,7 @@ pub fn default_store_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".pan"))
 }
 
-fn expand_home(p: &Path) -> PathBuf {
+pub fn expand_home(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix("~/") {
         if let Some(h) = std::env::var_os("HOME") {
