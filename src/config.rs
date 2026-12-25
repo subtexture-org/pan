@@ -86,6 +86,17 @@ pub struct PanYml {
     /// but the map is open: a new role is a new entry, not a code change.
     #[serde(default)]
     pub detectors: HashMap<String, String>,
+    /// Who may read and write a store that is not a soul's: the same keys,
+    /// read the same way, as a soul's `.lex/repo.yml`. Read by
+    /// [`crate::address::declared_at`], not here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<serde_yaml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owners: Option<serde_yaml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readable_by: Option<serde_yaml::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<serde_yaml::Value>,
 }
 
 /// Fully-resolved runtime config.
