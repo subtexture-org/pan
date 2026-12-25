@@ -198,3 +198,33 @@ fn first_face(store: &Pan) -> String {
         _ => panic!("not a select"),
     }
 }
+
+#[test]
+fn a_link_to_another_member_is_kept_and_a_link_back_to_the_source_is_not() {
+    let a_dir = tempfile::tempdir().unwrap();
+    let b_dir = tempfile::tempdir().unwrap();
+    let from = scoped_store(a_dir.path());
+    let to = Pan::open(b_dir.path()).unwrap();
+    let a = from.put(&jpeg(6), Some("image/jpeg")).unwrap();
+    let twin = from.put(&jpeg(7), Some("image/jpeg")).unwrap();
+    let outside = from.put(&jpeg(8), Some("image/jpeg")).unwrap();
+    for other in [&twin.id, &outside.id] {
+        from.set_fields(&a.id, &[("relatedToId".into(), serde_json::json!(format!("<pan/Image/{other}>")))]).unwrap();
+    }
+    let set = from.imageset_create(None).unwrap();
+    from.imageset_add(&set.id, &a.id).unwrap();
+    from.imageset_add(&set.id, &twin.id).unwrap();
+
+    from.export_imageset(&set.id, &to, 10, false).unwrap();
+    let links: Vec<String> = to
+        .facts_for(&a.id)
+        .unwrap()
+        .into_iter()
+        .filter(|(p, _)| p.ends_with("/relatedToId"))
+        .flat_map(|(_, v)| v)
+        .collect();
+    assert!(links.contains(&to.addresses().instance_iri("Image", &twin.id)), "{links:?}");
+    assert!(links.contains(&to.addresses().instance_iri("ImageSet", &set.id)), "{links:?}");
+    assert!(links.iter().all(|l| !l.contains(&outside.id)), "a link back to an image left out: {links:?}");
+    assert!(links.iter().all(|l| !l.starts_with(from.addresses().root())), "{links:?}");
+}

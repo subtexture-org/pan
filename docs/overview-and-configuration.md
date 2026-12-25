@@ -622,10 +622,10 @@ to write the other.
 
 The image keeps its id. Its own addresses, and those of its thumbnail,
 references and records, take the other store's root, in the graph and in
-each copied `.nq` record. Anything else it points at keeps its address, so a
-link to an image that was not copied still names that image where it is.
-Of the sets it is in, only this one comes along; the other store gets a set
-of the same id, title and description when it has none.
+each copied `.nq` record, and so does a link to another image of the set. A
+link to anything else in the store copied from (an image outside the set,
+another set) is left out: the copy does not point back. The other store gets
+a set of the same id, title and description when it has none.
 
 An image the other store already holds in the set is passed over, so the
 copy goes in batches (`limit`, default 100, at most 2,000) until `remaining`

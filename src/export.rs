@@ -10,18 +10,20 @@
 //! The image keeps its id. Its own addresses, and those of its thumbnail,
 //! references and records, move to the other store's root, and so does the
 //! named graph of every statement, in the graph and in each copied `.nq`
-//! record. Anything else it points at keeps its address, so a link to an
-//! image that was not exported names that image in the store it is in.
+//! record. A link to another member of the set is kept the same way. A
+//! link to anything else of the source store, an image outside the set or
+//! another set, is left out: the copy does not point back. Links outside
+//! the source store keep their addresses.
 //!
-//! Of the sets it belongs to, only the exported one comes along. The other
-//! store gets a set of the same id, title and description when it has none.
+//! The other store gets a set of the same id, title and description when
+//! it has none.
 //!
 //! An export is safe to run again: an image the other store already holds
 //! in that set is passed over, so a long export is done in batches until
 //! nothing remains. An image whose id the other store uses for something
 //! else, or whose file's place there is taken, is skipped and named.
 
-use crate::imageset::{set_kind_of_iri, IMAGESET};
+use crate::imageset::IMAGESET;
 use crate::{bare_id, locked, Pan};
 use anyhow::{anyhow, Context, Result};
 use oxigraph::io::{RdfFormat, RdfParser, RdfSerializer};
@@ -61,13 +63,16 @@ pub struct Exported {
     pub dry_run: bool,
 }
 
-/// Moves one image's own addresses from one root to another, and drops its
-/// membership of every set but the one exported.
+/// Moves one image's own addresses, the set's and its members' from one
+/// root to another, and drops every other link into the source store.
 struct Readdress<'a> {
     from_root: &'a str,
     to_root: &'a str,
     own: HashSet<String>,
     set_iri: String,
+    /// The addresses of the set's members in the source store: a link to
+    /// one of them is kept, under the other store's root.
+    members: &'a HashSet<String>,
     from: &'a Pan,
     to_graph: oxigraph::model::GraphName,
 }
@@ -75,7 +80,7 @@ struct Readdress<'a> {
 impl Readdress<'_> {
     fn node(&self, n: &NamedNode) -> NamedNode {
         let s = n.as_str();
-        if self.own.contains(s) || s == self.set_iri {
+        if self.own.contains(s) || s == self.set_iri || self.members.contains(s) {
             if let Some(tail) = s.strip_prefix(self.from_root) {
                 return NamedNode::new_unchecked(format!("{}{tail}", self.to_root));
             }
@@ -83,11 +88,14 @@ impl Readdress<'_> {
         n.clone()
     }
 
-    /// The statement as the other store holds it, or None when it names a
-    /// set of the source store other than the exported one.
+    /// The statement as the other store holds it, or None when it points at
+    /// something of the source store that is not copied: another set, or an
+    /// image outside the set.
     fn quad(&self, q: &Quad) -> Option<Quad> {
         if let Term::NamedNode(o) = &q.object {
-            if o.as_str() != self.set_iri && set_kind_of_iri(self.from.addresses(), o.as_str()).is_some() {
+            let o = o.as_str();
+            let copied = self.own.contains(o) || o == self.set_iri || self.members.contains(o);
+            if !copied && o.starts_with(&self.from.addresses().media_ns()) {
                 return None;
             }
         }
@@ -128,6 +136,10 @@ impl Pan {
             return Err(anyhow!("image set not found: {set_id}"));
         };
         let members = self.mediaset_members(&IMAGESET, &set_id)?;
+        let member_iris: HashSet<String> = members
+            .iter()
+            .map(|m| self.addresses().instance_iri("Image", &bare_id(m)))
+            .collect();
         let mut out = Exported { set: format!("<pan/ImageSet/{set_id}>"), dry_run, ..Default::default() };
 
         let target_set = to.mediaset_get(&IMAGESET, &set_id)?;
@@ -153,7 +165,7 @@ impl Pan {
                 out.already += members[i..].len() - out.remaining;
                 break;
             }
-            match self.export_one(&id, &set.iri, to, dry_run) {
+            match self.export_one(&id, &set.iri, &member_iris, to, dry_run) {
                 Ok(Some((files, bytes, statements, vectors))) => {
                     out.copied.push(format!("<pan/Image/{id}>"));
                     out.files += files;
@@ -170,7 +182,7 @@ impl Pan {
 
     /// Copy one image. Returns the files, bytes, statements and vectors
     /// copied; an error says why it was skipped, with nothing written.
-    fn export_one(&self, id: &str, set_iri: &str, to: &Pan, dry_run: bool) -> Result<Option<(usize, u64, usize, usize)>> {
+    fn export_one(&self, id: &str, set_iri: &str, members: &HashSet<String>, to: &Pan, dry_run: bool) -> Result<Option<(usize, u64, usize, usize)>> {
         let (plan, own) = self.plan(id, None, None)?;
         if to.subject_for(id)?.is_some() {
             return Err(anyhow!("the store copied into already uses the id {id} for something not in this set"));
@@ -185,6 +197,7 @@ impl Pan {
             to_root: to.addresses().root(),
             own: own.nodes.iter().map(|n| n.as_str().to_string()).collect(),
             set_iri: set_iri.to_string(),
+            members,
             from: self,
             to_graph: to.addresses().graph(),
         };
