@@ -62,6 +62,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio-stream = "0.1"
 tokio-util = { version = "0.7", features = ["io"] }
 half = "2"
+# pan import reads Hugging Face Parquet files row by row (no Arrow).
+parquet = { version = "56", default-features = false, features = ["snap", "zstd", "flate2", "flate2-rust_backened", "lz4", "brotli"] }
 
 [dev-dependencies]
 # Signing test tokens for daemon/identity.rs.

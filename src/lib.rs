@@ -44,6 +44,7 @@ pub mod daemon;
 pub mod depth;
 pub mod enrich;
 pub mod export;
+pub mod import;
 pub mod face;
 pub mod video;
 pub mod facts;
@@ -2158,6 +2159,54 @@ impl Pan {
     /// thumbnail → ONE graph transaction. Failure before the commit removes
     /// the files written so far.
     pub fn put(&self, arrived: &[u8], content_type: Option<&str>) -> Result<PutResult> {
+        match self.put_inner(arrived, content_type, false)? {
+            Ok(r) => Ok(r),
+            Err(id) => Err(anyhow!("put stored nothing: {id} is the same image")),
+        }
+    }
+
+    /// [`Pan::put`], unless the store already holds the same image (the
+    /// same `pan:imageSha256Hash`): then nothing is stored and the id of
+    /// the one it holds comes back as `Err`. For an import that may run
+    /// again over the same files.
+    pub fn put_if_new(&self, arrived: &[u8], content_type: Option<&str>) -> Result<std::result::Result<PutResult, String>> {
+        self.put_inner(arrived, content_type, true)
+    }
+
+    /// [`Pan::put`], or with `if_new` [`Pan::put_if_new`].
+    pub fn put_inner_for_http(
+        &self,
+        arrived: &[u8],
+        content_type: Option<&str>,
+        if_new: bool,
+    ) -> Result<std::result::Result<PutResult, String>> {
+        self.put_inner(arrived, content_type, if_new)
+    }
+
+    /// The bare id of the image stored with this `pan:imageSha256Hash`, if
+    /// any.
+    pub fn id_with_image_hash(&self, hash: &str) -> Result<Option<String>> {
+        let p = pan_iri("imageSha256Hash");
+        let o = pan_literal("imageSha256Hash", hash);
+        match self
+            .store
+            .quads_for_pattern(None, Some(p.as_ref()), Some(o.as_ref().into()), Some(self.addr.graph().as_ref()))
+            .next()
+        {
+            Some(q) => match q.context("read image hash")?.subject {
+                oxigraph::model::NamedOrBlankNode::NamedNode(n) => Ok(Some(bare_id(n.as_str()))),
+                _ => Ok(None),
+            },
+            None => Ok(None),
+        }
+    }
+
+    fn put_inner(
+        &self,
+        arrived: &[u8],
+        content_type: Option<&str>,
+        if_new: bool,
+    ) -> Result<std::result::Result<PutResult, String>> {
         // FIRST, before anything is stored, converted, hashed or written:
         // confirm what the file is. Pan takes media in,
         // changes it and sends it on to models, so it does not take a
@@ -2237,6 +2286,13 @@ impl Pan {
             (arrived, arrived_type.clone(), arrived_ext)
         };
         let png = xmp::is_png(bytes);
+        if if_new && png {
+            if let Ok(h) = xmp::image_sha256(bytes) {
+                if let Some(existing) = self.id_with_image_hash(&h)? {
+                    return Ok(Err(existing));
+                }
+            }
+        }
 
         let id = self.mint_pan_id()?;
         let subject = media_subject_iri(&self.addr, &media_type, &id)?;
@@ -2527,7 +2583,7 @@ impl Pan {
             return Err(e);
         }
 
-        Ok(PutResult {
+        Ok(Ok(PutResult {
             id,
             iri: subject.into_string(),
             media_path: rel_path,
@@ -2539,7 +2595,7 @@ impl Pan {
             statements: arrived_statements.len(),
             imagesets_made: made_sets,
             videosets_made: made_video_sets,
-        })
+        }))
     }
 
     /// Insert quads as ONE transaction: all land or none do.

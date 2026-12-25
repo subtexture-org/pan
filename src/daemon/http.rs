@@ -15,7 +15,7 @@
 //! Ids on the wire are the angle-bracket form `<pan/Image/k7m2p9x4>`. Paths
 //! accept that form (URL-encoded), the full IRI, or the bare id.
 
-use axum::extract::{Path as AxPath, State};
+use axum::extract::{Path as AxPath, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -208,6 +208,18 @@ pub struct Delivered {
     /// the graph. A producer that wrote a block into the image can assert
     /// this is non-zero.
     pub statements: usize,
+    /// With `?if_new=true`: the store already held the same image, nothing
+    /// was stored, and this is the one it holds (answered 200, not 201).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub already: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct DeliverQuery {
+    /// Store the image only when the store does not hold the same one
+    /// already (the same pan:imageSha256Hash, which leaves out Pan's XMP).
+    #[serde(default)]
+    pub if_new: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -948,10 +960,11 @@ async fn stores(State(d): State<Shared>) -> Json<Vec<StoreInfo>> {
     responses((status = 201, body = Delivered), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)))]
 async fn deliver(
     State(d): State<Shared>,
+    Query(q): Query<DeliverQuery>,
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<Delivered>), ApiError> {
-    ingest(&d, None, &headers, body).await
+    ingest(&d, None, &headers, body, q.if_new).await
 }
 
 /// Store a media file in one named store. Same body as `POST /media`.
@@ -961,10 +974,11 @@ async fn deliver(
 async fn deliver_to(
     State(d): State<Shared>,
     StoreKey(store_id): StoreKey,
+    Query(q): Query<DeliverQuery>,
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<Delivered>), ApiError> {
-    ingest(&d, Some(&store_id), &headers, body).await
+    ingest(&d, Some(&store_id), &headers, body, q.if_new).await
 }
 
 async fn ingest(
@@ -972,6 +986,7 @@ async fn ingest(
     store_id: Option<&str>,
     headers: &axum::http::HeaderMap,
     body: axum::body::Bytes,
+    if_new: bool,
 ) -> Result<(StatusCode, Json<Delivered>), ApiError> {
     let store = store_named(&d, store_id, Need::Write)?;
     if body.is_empty() {
@@ -1016,10 +1031,37 @@ async fn ingest(
     }
     let s = store.clone();
     let bytes = body.to_vec();
-    let res = tokio::task::spawn_blocking(move || s.pan.put(&bytes, Some(&content_type)))
+    let res = tokio::task::spawn_blocking(move || s.pan.put_inner_for_http(&bytes, Some(&content_type), if_new))
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(map_err)?;
+    let res = match res {
+        Ok(r) => r,
+        Err(existing) => {
+            let facts = store.pan.facts_for(&existing).map_err(map_err)?;
+            let one = |local: &str| {
+                facts
+                    .iter()
+                    .find(|(p, _)| p.ends_with(&format!("/{local}")))
+                    .and_then(|(_, v)| v.first().cloned())
+                    .unwrap_or_default()
+            };
+            let iri = store.pan.subject_for(&existing).map_err(map_err)?.map(|n| n.into_string()).unwrap_or_default();
+            return Ok((
+                StatusCode::OK,
+                Json(Delivered {
+                    id: media_iri_bracket(&store.pan, &iri),
+                    iri,
+                    store: store.entry.id.clone(),
+                    media_path: one("mediaPath"),
+                    created_date: one("createdDate"),
+                    thumbnail: !one("thumbnail").is_empty(),
+                    statements: 0,
+                    already: true,
+                }),
+            ));
+        }
+    };
     d.counters
         .images_stored
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1034,6 +1076,7 @@ async fn ingest(
             created_date: res.created_date,
             thumbnail: res.thumbnail,
             statements: res.statements,
+            already: false,
         }),
     ))
 }
