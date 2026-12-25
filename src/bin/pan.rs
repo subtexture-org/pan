@@ -87,6 +87,12 @@ fn usage() -> ! {
                been deleted is named, not remade.\n  \
            pan trash empty <org/store>\n      \
                Remove everything in one store's trash from disk now. No undo.\n  \
+           pan export <org/store> <pan/ImageSet/id> <to-org/store> [--limit N] [--dry-run]\n      \
+               Copy a set's images into another store whole: the picture, its\n      \
+               thumbnail, captions and every other record, and every vector, so\n      \
+               nothing is computed again there. The other store gets the set.\n      \
+               Sent in batches of N (default 100) until none remain; safe to run\n      \
+               again. --dry-run counts and copies nothing.\n  \
            pan redo  <pan/Image/id> embed\n      \
                Run one stage again. The stages: embed, embed-8b, dino, siglip2,\n      \
                iqa, caption, pose, segment, depth, face, color-light, pose-geo, face-primary,\n      \
@@ -835,6 +841,57 @@ fn main() -> Result<()> {
                 }
                 _ => usage(),
             }
+        }
+        "export" => {
+            let mut limit: Option<usize> = None;
+            let mut dry_run = false;
+            let mut words = Vec::new();
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--dry-run" => dry_run = true,
+                    "--limit" => limit = Some(it.next().and_then(|n| n.parse().ok()).unwrap_or_else(|| usage())),
+                    _ => words.push(a.clone()),
+                }
+            }
+            let [from, set, to] = words.as_slice() else { usage() };
+            let url = format!("{base}/{from}/imagesets/{}/export", encode_id(set));
+            let (mut copied, mut files, mut bytes) = (0usize, 0usize, 0u64);
+            let mut skipped = std::collections::BTreeSet::new();
+            loop {
+                let mut body = serde_json::json!({ "to": to, "dry_run": dry_run });
+                if let Some(n) = limit {
+                    body["limit"] = n.into();
+                }
+                let v = check(c.post(&url).json(&body).send().map_err(not_running)?)?;
+                let n = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+                let batch = v.get("copied").and_then(|x| x.as_array()).map_or(0, |a| a.len());
+                for s in v.get("skipped").and_then(|x| x.as_array()).into_iter().flatten() {
+                    let id = s.get("id").and_then(|x| x.as_str()).unwrap_or("?").to_string();
+                    if skipped.insert(id.clone()) {
+                        eprintln!("skipped {id}: {}", s.get("reason").and_then(|x| x.as_str()).unwrap_or("?"));
+                    }
+                }
+                copied += batch;
+                files += n("files") as usize;
+                bytes += n("bytes");
+                let remaining = n("remaining");
+                eprintln!(
+                    "{} {copied} so far, {} already there, {remaining} remaining",
+                    if dry_run { "would copy" } else { "copied" },
+                    n("already")
+                );
+                if dry_run || remaining == 0 || batch == 0 {
+                    break;
+                }
+            }
+            println!(
+                "{} {copied} images ({files} files, {:.1} MB) from {from} to {to}; {skipped} skipped",
+                if dry_run { "would copy" } else { "copied" },
+                bytes as f64 / 1e6,
+                skipped = skipped.len()
+            );
+            Ok(())
         }
         "stores" => {
             let v = check(

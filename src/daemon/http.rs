@@ -3018,6 +3018,51 @@ async fn store_imageset_add(
     }))
 }
 
+/// Most images one export call copies when the body does not say.
+const EXPORT_DEFAULT_LIMIT: usize = 100;
+const EXPORT_MAX_LIMIT: usize = 2_000;
+
+#[derive(Deserialize, ToSchema)]
+pub struct ExportBody {
+    /// The store to copy into, `org/store`. The caller must be allowed to
+    /// write there, and to read the store copied from.
+    pub to: String,
+    /// Most members to copy in this call; default 100, at most 2,000.
+    /// Call again until `remaining` is 0: members already copied are
+    /// passed over.
+    pub limit: Option<usize>,
+    /// Count what would be copied and write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[utoipa::path(post, path = "/pan/{org}/{store}/imagesets/{id}/export", tag = "imageset", params(("org" = String, Path), ("store" = String, Path), ("id" = String, Path, description = "<pan/ImageSet/x>, full IRI, or bare id")),
+    request_body(content = ExportBody, description = "Where to copy the set's members, and how many this call"),
+    responses((status = 200, body = crate::export::Exported, description = "Each member copied whole: its files, its statements and records under the other store's addresses, and its vectors, so nothing is computed again. The other store gets the set (same id, title and description) when it has none; the member's other sets do not come along."), (status = 400, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody)))]
+async fn store_imageset_export(
+    State(d): State<Shared>,
+    StoreKey(store_id): StoreKey,
+    AxPath(path): AxPath<(String, String, String)>,
+    Json(body): Json<ExportBody>,
+) -> Result<Json<crate::export::Exported>, ApiError> {
+    let limit = body.limit.unwrap_or(EXPORT_DEFAULT_LIMIT);
+    if limit == 0 || limit > EXPORT_MAX_LIMIT {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("limit must be 1 to {EXPORT_MAX_LIMIT}")));
+    }
+    let from = store_named(&d, Some(&store_id), Need::Read)?;
+    let to = store_named(&d, Some(body.to.trim()), if body.dry_run { Need::Read } else { Need::Write })?;
+    if from.entry.id == to.entry.id {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid export: the store to copy into is the store copied from".into()));
+    }
+    let set_id = bare_id(&path.2);
+    let dry_run = body.dry_run;
+    let r = tokio::task::spawn_blocking(move || from.pan.export_imageset(&set_id, &to.pan, limit, dry_run))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(map_err)?;
+    Ok(Json(r))
+}
+
 // ── VideoSets (pan.ttl 0.4.26): the same routes, for clips ──
 
 #[utoipa::path(get, path = "/pan/videosets", tag = "imageset",
@@ -3149,10 +3194,10 @@ async fn videoset_remove(
 #[openapi(
     info(title = "pand", description = "The Pan daemon: every media store on this machine, one door. This document IS the interface spec."),
     paths(health, whoami, stores, deliver, deliver_to, get_media, get_thumbnail, get_embedding, delete_media, delete_plan, store_trash, empty_store_trash, restore_trashed, get_facts, get_state, set_fields, unset_fields, query, search, similar_faces, rebuild_index, store_embeddings, store_vectors, store_score, store_images_changed, store_sparql_get, store_sparql_post,
-          imagesets, store_imagesets, create_imageset, create_store_imageset, get_imageset, get_store_imageset, store_imageset_add, delete_imageset, imageset_add, imageset_remove,
+          imagesets, store_imagesets, create_imageset, create_store_imageset, get_imageset, get_store_imageset, store_imageset_add, store_imageset_export, delete_imageset, imageset_add, imageset_remove,
           videosets, store_videosets, create_videoset, create_store_videoset, get_videoset, delete_videoset, videoset_add, videoset_remove, imageset_set, videoset_set, rename_namespace, retype_dates, redo, add_xmp),
     components(schemas(HealthResponse, WhoAmI, TrashedOut, RestoredOut, StoreInfo, IndexInfo, Delivered, FactsResponse, StageStatus, StateResponse, QueryBody, SearchBody, SearchResponse, Hit, FaceHit, SimilarFacesResponse, IndexRebuildResponse, ErrorBody,
-                       ImageSetResponse, ImageSetDeleted, ImageSetCreateBody, ImageSetMemberBody, ImageSetMembersBody, ImageSetAdded, ImageSetSetBody, RenameNamespaceBody, RenameNamespaceResponse, RetypeDatesResponse, RetypedDatesOut, RedoBody, RedoResponse, VectorsBody, ScoreBody, ScoreWhere, ScoreSlices, crate::ScoreIndex, crate::ScoreResult, crate::ScoredImage)),
+                       ImageSetResponse, ImageSetDeleted, ImageSetCreateBody, ImageSetMemberBody, ImageSetMembersBody, ImageSetAdded, ExportBody, crate::export::Exported, crate::export::Skipped, ImageSetSetBody, RenameNamespaceBody, RenameNamespaceResponse, RetypeDatesResponse, RetypedDatesOut, RedoBody, RedoResponse, VectorsBody, ScoreBody, ScoreWhere, ScoreSlices, crate::ScoreIndex, crate::ScoreResult, crate::ScoredImage)),
     tags(
         (name = "meta", description = "Daemon + store status"),
         (name = "media", description = "Deliver, read, describe, delete"),
@@ -3199,6 +3244,7 @@ pub fn router(d: Shared) -> Router {
         )
         .route("/{org}/{store}/imagesets/{id}", get(get_store_imageset))
         .route("/{org}/{store}/imagesets/{id}/add", post(store_imageset_add))
+        .route("/{org}/{store}/imagesets/{id}/export", post(store_imageset_export))
         .route(
             "/{org}/{store}/videosets",
             get(store_videosets).post(create_store_videoset),

@@ -607,6 +607,33 @@ data. Move the box to the end (exiftool does this) and deliver again.
 answering `206` with `Content-Range`, which is how a browser's player seeks.
 Videos do not go through the stages.
 
+### Copying a set into another store
+
+`POST /pan/{org}/{store}/imagesets/{id}/export` with
+`{"to": "org/other", "limit": 100, "dry_run": false}`, or
+`pan export <org/store> <pan/ImageSet/id> <org/other>`, copies the set's
+images into another store on the same `pand`. Each image comes whole: the
+picture and the file it arrived as, the thumbnail, every enrichment record
+with its answer, maps and vector files, every statement about it and its
+records, and its vector in each index, face vectors included. Nothing is
+computed again in the other store; a stage that had run for the image has
+run there too. The caller must be allowed to read the store copied from and
+to write the other.
+
+The image keeps its id. Its own addresses, and those of its thumbnail,
+references and records, take the other store's root, in the graph and in
+each copied `.nq` record. Anything else it points at keeps its address, so a
+link to an image that was not copied still names that image where it is.
+Of the sets it is in, only this one comes along; the other store gets a set
+of the same id, title and description when it has none.
+
+An image the other store already holds in the set is passed over, so the
+copy goes in batches (`limit`, default 100, at most 2,000) until `remaining`
+is 0, and can be run again at any time. `pan export` does the batches
+itself. An image whose id the other store uses for something else, or whose
+file's place there is taken, is skipped and named in `skipped`, and is tried
+again on the next call. `dry_run` counts one batch and writes nothing.
+
 ## Deleting, and the trash
 
 Deleting an image or a video moves it to its store's trash. From outside it
