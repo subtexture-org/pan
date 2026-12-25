@@ -1073,6 +1073,20 @@ is then read by the souls and squads its graph's description names with
 `pan:readableBy`. `visibility: public` lets anyone read, token or not.
 `visibility: private`, the default, is the owner alone.
 
+`.lex/repo.yml` may also name further owners, each a soul's address in the
+same form `readable_by` takes:
+
+```yaml
+owners:
+  - https://subtexture.org/acme/alice/soul/Soul/alice
+  - https://subtexture.org/acme/bob/soul/Soul/bob
+```
+
+`pand` lets each read and write the store as its own soul does, in either
+mode; a service acting for one still needs the scope. Other daemons do not
+read `owners:`, so a store whose owners should also read it through them
+says `visibility: shared` and lists the same souls in `readable_by`.
+
 A route that names a media id or a set id with no store, such as
 `GET /pan/media/{id}`, is checked against the store that holds the id.
 `GET /pan/faces/{id}/similar` with no store named looks only in the stores

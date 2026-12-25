@@ -11,6 +11,10 @@
 //!   only by its owner or the machine's owner, and read only by them or by
 //!   those its graph is shared with.
 //!
+//! A store's repo may name further owners (`owners:` in `.lex/repo.yml`):
+//! souls who read and write it as its own soul does, in either mode. A
+//! service acting for one still needs the scope the need asks for.
+//!
 //! The rules themselves are tessera's, the same in every daemon of the
 //! stack. This module supplies what they are asked about: the caller of the
 //! request in hand, the store, and the description of the store's graph.
@@ -136,6 +140,16 @@ impl Daemon {
         if need == Need::Write && ownerless && mode == AuthMode::Permissive {
             return Ok(());
         }
+        if let Some(c) = caller {
+            let subject = tessera::verify::canonical_platform_iri(&c.subject);
+            if store.pan.owners().iter().any(|o| tessera::verify::canonical_platform_iri(o) == subject) {
+                let scope = match need {
+                    Need::Read => READ_SCOPE,
+                    Need::Write => WRITE_SCOPE,
+                };
+                return tessera::require_scope(c, scope);
+            }
+        }
         match need {
             Need::Read => tessera::check_store_read(mode, caller, &store.identity(), &store.graphs(), READ_SCOPE, owner),
             Need::Write => tessera::check_store_write(mode, caller, &store.identity(), WRITE_SCOPE, owner),
@@ -157,7 +171,12 @@ mod tests {
     /// shared with the squad, and a bare store that is nobody's.
     fn daemon(dir: &std::path::Path) -> Daemon {
         let mut stores = String::from("stores:\n");
-        for (name, visibility, genesis) in [("alice", "private", "a"), ("bob", "shared\nreadable_by:\n  - https://subtexture.org/mysquad", "b"), ("carol", "shared", "d")] {
+        for (name, visibility, genesis) in [
+            ("alice", "private", "a"),
+            ("bob", "shared\nreadable_by:\n  - https://subtexture.org/mysquad", "b"),
+            ("carol", "shared", "d"),
+            ("dave", "private\nowners:\n  - https://subtexture.org/mysquad/alice/soul/Soul/alice", "e"),
+        ] {
             let repo = dir.join(name);
             std::fs::create_dir_all(repo.join(".git")).unwrap();
             std::fs::create_dir_all(repo.join(".lex")).unwrap();
@@ -259,5 +278,37 @@ mod tests {
         let bare = d.stores.iter().find(|s| !s.entry.is_repo).unwrap();
         assert!(d.permits_under(AuthMode::Permissive, Some(&bob), bare, Need::Write).is_ok());
         assert!(d.permits_under(AuthMode::Enforced, Some(&bob), bare, Need::Write).is_err());
+    }
+
+    #[test]
+    fn a_soul_the_repo_names_as_an_owner_reads_and_writes_the_store_and_no_one_else_gains() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path());
+        let alice = soul("mysquad", "alice", "a");
+        let bob = soul("mysquad", "bob", "b");
+        let daves = d.store("mysquad/dave").unwrap();
+        for mode in [AuthMode::Enforced, AuthMode::Permissive] {
+            for need in [Need::Read, Need::Write] {
+                assert!(d.permits_under(mode, Some(&alice), &daves, need).is_ok(), "{mode:?} {need:?}");
+            }
+            assert!(d.permits_under(mode, Some(&bob), &daves, Need::Write).is_err(), "{mode:?}");
+        }
+        assert!(d.permits_under(AuthMode::Enforced, Some(&bob), &daves, Need::Read).is_err());
+        // Owning dave's store buys alice nothing in bob's.
+        let bobs = d.store("mysquad/bob").unwrap();
+        assert!(d.permits_under(AuthMode::Enforced, Some(&alice), &bobs, Need::Write).is_err());
+    }
+
+    #[test]
+    fn a_service_acting_for_a_named_owner_still_needs_the_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path());
+        let daves = d.store("mysquad/dave").unwrap();
+        let mut reader = soul("mysquad", "alice", "a");
+        reader.actor = Some("svc".into());
+        reader.scope = Some(vec!["pan:read".into()]);
+        assert!(d.permits_under(AuthMode::Enforced, Some(&reader), &daves, Need::Read).is_ok());
+        let why = d.permits_under(AuthMode::Enforced, Some(&reader), &daves, Need::Write).unwrap_err();
+        assert_eq!(why.http_status(), 403);
     }
 }
