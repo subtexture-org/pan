@@ -248,8 +248,16 @@ fn config_file_among(paths: Option<&tessera::SubtexturePaths>, own: &Path) -> Pa
 /// them have no media. A repo is Pan's when it already has a `.pan` folder,
 /// so pand never starts a store in a repo that did not ask for one; a new
 /// store is started by listing its folder under `stores` once.
+///
+/// A git repository is given as itself, the way a soul's store is listed. A
+/// folder that is not one is given as its `.pan` folder, which is the store:
+/// the folder itself holds none of the store's files.
 pub fn registered_stores(registry: &Path) -> Vec<PathBuf> {
-    registry_paths(registry).into_iter().filter(|p| p.join(".pan").is_dir()).collect()
+    registry_paths(registry)
+        .into_iter()
+        .filter(|p| p.join(".pan").is_dir())
+        .map(|p| if p.join(".git").exists() { p } else { p.join(".pan") })
+        .collect()
 }
 
 /// Every folder the shared registry lists, Pan's or not.
@@ -765,14 +773,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (with, without) = (dir.path().join("with"), dir.path().join("without"));
         std::fs::create_dir_all(with.join(".pan")).unwrap();
+        std::fs::create_dir_all(with.join(".git")).unwrap();
         std::fs::create_dir_all(&without).unwrap();
+        // A folder that is not a repository: its store is its .pan.
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(plain.join(".pan")).unwrap();
         let registry = dir.path().join("stores.toml");
         std::fs::write(
             &registry,
-            format!("[[stores]]\npath = {:?}\n\n[[stores]]\npath = {:?}\n", with, without),
+            format!("[[stores]]\npath = {:?}\n\n[[stores]]\npath = {:?}\n\n[[stores]]\npath = {:?}\n", with, without, plain),
         )
         .unwrap();
-        assert_eq!(registered_stores(&registry), vec![with]);
+        assert_eq!(registered_stores(&registry), vec![with, plain.join(".pan")]);
         assert!(registered_stores(&dir.path().join("absent.toml")).is_empty());
     }
 
