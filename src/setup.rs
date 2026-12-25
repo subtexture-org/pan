@@ -61,12 +61,11 @@ impl Machine {
     pub fn here() -> Result<Machine> {
         let config_file = crate::daemon::config::config_file();
         let mut stores = crate::daemon::config::DaemonConfig::load_from_with(&config_file, None, false)?.stores;
-        let registry = tessera::SubtexturePaths::from_env()
-            .map(|p| crate::daemon::config::registry_paths(&p.stores_registry_file()))
-            .unwrap_or_default();
-        for r in &registry {
-            if r.join(".pan").is_dir() && !stores.iter().any(|s| same(s, r)) {
-                stores.push(r.clone());
+        let registry_file = tessera::SubtexturePaths::from_env().ok().map(|p| p.stores_registry_file());
+        let registry = registry_file.as_deref().map(crate::daemon::config::registry_paths).unwrap_or_default();
+        for r in registry_file.as_deref().map(crate::daemon::config::registered_stores).unwrap_or_default() {
+            if !stores.iter().any(|s| same(s, &r)) {
+                stores.push(r);
             }
         }
         let served = registry::resolve_all(&stores)?;
