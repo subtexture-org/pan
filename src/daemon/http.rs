@@ -806,6 +806,37 @@ pub struct WhoAmI {
     pub actor: Option<String>,
 }
 
+tokio::task_local! {
+    /// The `store=` the request's query names, if any: which store a media
+    /// id is in, when the same id is in more than one.
+    static STORE_HINT: Option<String>;
+}
+
+/// `store=org/name` from a query string, `%2F` and other escapes decoded.
+fn store_hint_of(query: Option<&str>) -> Option<String> {
+    let raw = query?.split('&').find_map(|kv| kv.strip_prefix("store="))?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 /// Every request passes here once, before its handler.
 /// The configured provider reads the `Authorization` header; the answer is
 /// left on the request for any handler that asks. A token that fails its
@@ -827,7 +858,8 @@ async fn identify(
     match d.cfg.identity.identify(authorization, now) {
         Ok(caller) => {
             req.extensions_mut().insert(super::identity::Seen(caller.clone()));
-            access::as_caller(caller, next.run(req)).await
+            let hint = store_hint_of(req.uri().query());
+            STORE_HINT.scope(hint, access::as_caller(caller, next.run(req))).await
         }
         Err(why) => (
             StatusCode::UNAUTHORIZED,
@@ -1155,12 +1187,24 @@ fn facts_response(store: &Arc<super::StoreHandle>, id: &str) -> Result<FactsResp
     })
 }
 
+/// The store a media id is in, and the bare id. `?store=org/name` on the
+/// request says which store; without it, the one store holding the id, or
+/// for a full IRI the store whose addresses it carries.
 fn locate(d: &Daemon, given: &str, need: Need) -> Result<(Arc<super::StoreHandle>, String), ApiError> {
     let id = bare_id(given);
-    let store = d
-        .locate(&id)
-        .map_err(map_err)?
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("id not found: {given}")))?;
+    let store = match STORE_HINT.try_with(|h| h.clone()).ok().flatten() {
+        Some(named) => {
+            let s = d.store_for(Some(&named)).map_err(map_err)?;
+            if s.pan.subject_for(&id).map_err(map_err)?.is_none() {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, format!("id not found in {named}: {given}")));
+            }
+            s
+        }
+        None => d
+            .locate_given(given)
+            .map_err(map_err)?
+            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("id not found: {given}")))?,
+    };
     gate(d, &store, need)?;
     Ok((store, id))
 }
@@ -3363,5 +3407,20 @@ mod search_rerank_tests {
         for bad in ["", "a\" } DROP", "a b", "x>", "a\\nb"] {
             assert!(!safe_name(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod store_hint_tests {
+    use super::store_hint_of;
+
+    #[test]
+    fn the_store_is_read_from_the_query_escaped_or_not() {
+        assert_eq!(store_hint_of(Some("store=roland/corpus")).as_deref(), Some("roland/corpus"));
+        assert_eq!(store_hint_of(Some("a=1&store=roland%2Fcorpus")).as_deref(), Some("roland/corpus"));
+        assert_eq!(store_hint_of(Some("store=")), None);
+        assert_eq!(store_hint_of(Some("thumbnail=1")), None);
+        assert_eq!(store_hint_of(None), None);
+        assert_eq!(store_hint_of(Some("store=a%2")).as_deref(), Some("a%2"));
     }
 }
