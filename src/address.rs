@@ -303,6 +303,8 @@ pub struct Declared {
     /// Whom a shared store is shared with: the address of each soul or
     /// squad, as written.
     pub readable_by: Vec<String>,
+    /// Souls who own the store beside its own soul: the address of each.
+    pub owners: Vec<String>,
 }
 
 /// The `.lex/repo.yml` that speaks for a store: the one in the repo whose
@@ -323,12 +325,13 @@ fn repo_yml_of(store_root: &Path) -> Option<PathBuf> {
 /// `readable_by:` lists whom a shared store is shared with, each the address
 /// of a soul (`https://subtexture.org/{squad}/{user}/soul/Soul/{user}`) or of a
 /// whole squad (`https://subtexture.org/{squad}`). Both keys may instead sit in
-/// an `access:` block.
+/// an `access:` block. `owners:`, at the top or in `access:` too, lists souls
+/// who read and write the store as its own soul does, each a soul's address.
 ///
 /// A missing file declares nothing. A file that is not YAML is warned about
 /// and declares nothing, as git-lex treats it.
 pub fn declared_at(store_root: &Path) -> Result<Declared> {
-    let nothing = Declared { addresses: Addresses::unscoped(), visibility: Visibility::Private, readable_by: Vec::new() };
+    let nothing = Declared { addresses: Addresses::unscoped(), visibility: Visibility::Private, readable_by: Vec::new(), owners: Vec::new() };
     let Some(path) = repo_yml_of(store_root) else {
         return Ok(nothing);
     };
@@ -347,16 +350,21 @@ pub fn declared_at(store_root: &Path) -> Result<Declared> {
     // `access:` block; the top of the file is read first.
     let access = yml.get("access").filter(|a| a.is_mapping());
     let stated = |key: &str| yml.get(key).or_else(|| access.and_then(|a| a.get(key)));
-    let readable_by: Vec<String> = match stated("readable_by") {
-        Some(serde_yaml::Value::String(one)) => vec![one.trim().to_string()],
-        Some(serde_yaml::Value::Sequence(many)) => {
-            many.iter().filter_map(|v| v.as_str()).map(|s| s.trim().to_string()).collect()
+    // A list may be written as one address or as a sequence of them.
+    let listed = |key: &str| -> Vec<String> {
+        match stated(key) {
+            Some(serde_yaml::Value::String(one)) => vec![one.trim().to_string()],
+            Some(serde_yaml::Value::Sequence(many)) => {
+                many.iter().filter_map(|v| v.as_str()).map(|s| s.trim().to_string()).collect()
+            }
+            _ => Vec::new(),
         }
-        _ => Vec::new(),
-    }
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect();
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
+    };
+    let readable_by = listed("readable_by");
+    let owners = listed("owners");
     let visibility = match stated("visibility") {
         None | Some(serde_yaml::Value::Null) => Visibility::Private,
         Some(v) => match v.as_str().map(str::trim) {
@@ -377,7 +385,7 @@ pub fn declared_at(store_root: &Path) -> Result<Declared> {
         (Some(squad), Some(user)) => Addresses::scoped(squad, user).unwrap_or_else(Addresses::unscoped),
         _ => Addresses::unscoped(),
     };
-    Ok(Declared { addresses, visibility, readable_by })
+    Ok(Declared { addresses, visibility, readable_by, owners })
 }
 
 #[cfg(test)]

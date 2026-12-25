@@ -1763,6 +1763,8 @@ pub struct Pan {
     visibility: address::Visibility,
     /// Whom a shared store is shared with, from the same file.
     readable_by: Vec<String>,
+    /// Souls who own the store beside its own soul, from the same file.
+    owners: Vec<String>,
     /// `(root the stored data has, root the repo declares)` when they differ.
     addresses_to_move: Option<(String, String)>,
     store: Store,
@@ -1869,6 +1871,7 @@ impl Pan {
             addr,
             visibility: declared.visibility,
             readable_by: declared.readable_by.clone(),
+            owners: declared.owners.clone(),
             addresses_to_move,
             store,
             indexes: Mutex::new(HashMap::new()),
@@ -1904,6 +1907,12 @@ impl Pan {
     /// graph's own description at every open.
     pub fn readable_by(&self) -> &[String] {
         &self.readable_by
+    }
+
+    /// The souls its repo names as owners beside the store's own soul: the
+    /// address of each. They read and write the store as its own soul does.
+    pub fn owners(&self) -> &[String] {
+        &self.owners
     }
 
     /// `(stored root, declared root)` when the data in the store is under
