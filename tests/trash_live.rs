@@ -168,19 +168,13 @@ fn delete_plan_delete_restore_and_empty_through_a_running_pand() {
     let err = home.pan(&["trash", "restore", &a]).unwrap_err();
     assert!(err.contains("404") && err.contains("not found in any store's trash"), "{err}");
 
-    // Emptying is the real delete, and it wants the store id typed back;
-    // with nothing typed it removes nothing.
-    let err = home.pan(&["trash", "empty", "default/bbbbbb"]).unwrap_err();
-    assert!(err.contains("Nothing was removed"), "{err}");
-    assert!(home.pan(&["trash", "list", "default/bbbbbb"]).unwrap().contains(&b));
+    // There is no emptying the trash through pand: that is `pand purge`,
+    // with pand stopped.
+    assert!(home.pan(&["trash", "empty", "default/bbbbbb"]).is_err());
     let resp = reqwest::blocking::Client::new()
         .delete(format!("http://127.0.0.1:{}/pan/default/bbbbbb/trash", home.port))
         .send()
         .unwrap();
-    assert_eq!(resp.status().as_u16(), 200);
-    assert!(home.pan(&["trash", "list"]).unwrap().is_empty());
-    let trash = home.path().join("bravo/_ignore/trash");
-    assert!(std::fs::read_dir(&trash).map(|d| d.count()).unwrap_or(0) == 0, "the trash folder is empty on disk");
-    let err = home.pan(&["trash", "restore", &b]).unwrap_err();
-    assert!(err.contains("404"), "{err}");
+    assert_eq!(resp.status().as_u16(), 405);
+    assert!(home.pan(&["trash", "list", "default/bbbbbb"]).unwrap().contains(&b));
 }

@@ -13,7 +13,13 @@
 //!   pand move-addresses <org/store>
 //!                 with no pand running: rewrite one store's addresses to
 //!                 begin with the squad and user its soul's .lex/repo.yml
-//!                 names. The store as it was is kept beside the new one.
+//!                 names. The old graph store is removed once the new one
+//!                 is in place.
+//!   pand purge <org/store> [--rejected] [--dry-run]
+//!                 with no pand running: empty the trash and write the graph
+//!                 and indexes again so nothing removed leaves a trace in
+//!                 the store's folder; with --rejected, first remove every
+//!                 image marked rejected
 //!   pand help     every command, what it needs and when to use it
 //!
 //! The full text a person reads is `HELP` below; keep the two in step.
@@ -80,6 +86,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["move-addresses", store] => move_addresses(store),
+        ["purge", store, flags @ ..] if flags.iter().all(|f| *f == "--rejected" || *f == "--dry-run") => {
+            purge(store, flags.contains(&"--rejected"), flags.contains(&"--dry-run"))
+        }
         ["rename-property", store, from, to] => rename_property(store, from, to),
         ["help"] | ["--help"] | ["-h"] => {
             println!("{}", help());
@@ -182,13 +191,28 @@ fn help() -> String {
                It builds a new graph store beside the old one, checks that the two hold\n      \
                the same number of statements, rewrites the store's record files, and\n      \
                only then puts the new graph store in place. No image or video file is\n      \
-               touched. The old graph store is kept in the store's folder as\n      \
-               .pan/_ignore/oxigraph.before-address-move until a person deletes it.\n      \
+               touched. Once the new graph store is in place the old one is removed.\n      \
                A store whose addresses are already right is left alone, and the command\n      \
                says so. If it is interrupted, pand will not open that store until the\n      \
                same command is run again, which finishes the job.\n      \
                Use it once per store, when pand's start-up log says that a store's\n      \
                addresses do not begin where its .lex/repo.yml says they should.\n\
+         \n  \
+           pand purge <org/store> [--rejected] [--dry-run]\n      \
+               Remove for good what a store no longer holds, so that no trace of it is\n      \
+               left anywhere in the store's folder. Use it before a folder is published.\n      \
+               pand must be stopped first; this command refuses to run beside one.\n      \
+               It empties the whole trash, removes anything in _ignore/ Pan does not use\n      \
+               (such as the copy of the graph a move of addresses kept), copies the graph\n      \
+               into a new graph store that replaces the old one, and writes every search\n      \
+               index again. With --rejected it first removes every image and video\n      \
+               marked rejected (pan:isRejected true): their files, any other file named\n      \
+               with their ids, their statements and their vectors.\n      \
+               Then it reads every statement and every file left for the ids, addresses\n      \
+               and hashes of what was removed, and fails loudly if any is found.\n      \
+               With --dry-run it only says what would be removed. Without, it says the\n      \
+               same and asks before it starts; it runs only at a terminal.\n      \
+               There is no undo. Outside the store's folder nothing is touched.\n\
          \n  \
            pand help\n      \
                Print this. `pand --help` and `pand -h` do the same.\n\
@@ -646,13 +670,86 @@ fn move_addresses(store_id: &str) -> Result<()> {
     let started = std::time::Instant::now();
     let r = pan::migrate::move_addresses(&layout, &stored, declared.root(), &|line| println!("  {line}"))?;
     println!(
-        "{store_id}: moved in {:.0?}. {} statements ({} rewritten), {} files rewritten, {} files needed nothing. Kept: {}",
+        "{store_id}: moved in {:.0?}. {} statements ({} rewritten), {} files rewritten, {} files needed nothing. The old graph store is removed.",
         started.elapsed(),
         r.statements,
         r.statements_changed,
         r.files_rewritten,
-        r.files_unchanged,
-        r.kept.display()
+        r.files_unchanged
+    );
+    Ok(())
+}
+
+/// `pand purge <store-id> [--rejected] [--dry-run]`: empty the trash and
+/// write the graph and indexes again so nothing removed leaves a trace in the
+/// store's folder; with `--rejected`, remove every media object marked
+/// rejected first. Runs only while no pand is up, and asks at a terminal
+/// before it starts.
+fn purge(store_id: &str, rejected: bool, dry_run: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    refuse_if_already_running();
+    let cfg = pan::daemon::config::DaemonConfig::load()?;
+    let entries = pan::daemon::registry::resolve_all(&cfg.stores)?;
+    let Some(entry) = entries.iter().find(|e| e.id == store_id) else {
+        let known: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        anyhow::bail!("there is no store named {store_id}. The stores pand serves are: {}", known.join(", "));
+    };
+    let media_root = cfg.media_root_for(&entry.id);
+    let open = || pan::Pan::open_with(&entry.root, &entry.id, media_root.as_deref());
+    let store = open()?;
+    let plan = if rejected { store.purge_plan_rejected()? } else { store.purge_plan(&[])? };
+    let gb = |b: u64| b as f64 / 1e9;
+    println!("{store_id} at {}", entry.root.display());
+    if rejected {
+        println!("  {} media marked rejected", plan.ids.len());
+    }
+    println!("  {} files, {:.2} GB ({} of them named with an id but not in the graph)", plan.files.len(), gb(plan.bytes), plan.stray);
+    println!("  {} statements ({} of them pointing at the media from elsewhere)", plan.statements.len(), plan.incoming);
+    println!("  {} vectors, across {} search indexes that will all be written again", plan.vectors, plan.indexes.len());
+    println!("  trash: {} items, {:.2} GB, all removed", plan.trash.len(), gb(plan.trash_bytes));
+    if plan.leftovers.is_empty() {
+        println!("  nothing else in _ignore/ to remove");
+    } else {
+        println!("  also removed, as Pan does not use them ({:.2} GB):", gb(plan.leftover_bytes));
+        for p in &plan.leftovers {
+            println!("    {}", p.display());
+        }
+    }
+    if dry_run {
+        println!("dry run: nothing was changed.");
+        return Ok(());
+    }
+    if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        anyhow::bail!("a purge cannot be undone, so it asks first, and this is not a terminal. Run it at a terminal; nothing was changed.");
+    }
+    print!("This cannot be undone. Type purge to go ahead: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if answer.trim() != "purge" {
+        println!("nothing was changed.");
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    let r = pan::purge::purge(store, &plan, &open, &|line| println!("  {line}"))?;
+    println!(
+        "{store_id}: purged in {:.0?}; {} media removed. {} files ({:.2} GB) removed; graph {} -> {} statements; \
+         {} indexes written again; {} trash items and {} leftovers removed.",
+        started.elapsed(),
+        r.purged,
+        r.files,
+        gb(r.bytes),
+        r.statements_before,
+        r.statements_after,
+        r.indexes.len(),
+        r.trash,
+        r.leftovers
+    );
+    println!(
+        "check: {} statements and {} files ({:.1} GB) read; no trace of what was removed found.",
+        r.check.statements,
+        r.check.files,
+        gb(r.check.bytes)
     );
     Ok(())
 }
