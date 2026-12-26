@@ -7,7 +7,7 @@
 <https://subtexture.org/ontology/pan> a owl:Ontology ;
     rdfs:label "Pan media store ontology" ;
     rdfs:comment "Identity, location, timing and model-derived enrichment facts Pan records for stored media." ;
-    owl:versionInfo "0.4.35" .
+    owl:versionInfo "0.4.36" .
 
 pan:Node a owl:Class ;
     rdfs:subClassOf subtexture:Thing ;
@@ -128,6 +128,15 @@ pan:punctumSteered a owl:DatatypeProperty ;
     rdfs:comment "true when Punctum steered the render, false when it was plain. One value; do not repeat the key. Leave it out when unknown, never false." ;
     rdfs:domain pan:Media ;
     rdfs:range xsd:boolean .
+
+# Written by the renderer, which alone knows what ran. The exact id, not the
+# family, so stock and finetuned checkpoints of one model stay apart. Per
+# goodlux.
+pan:renderModel a owl:DatatypeProperty ;
+    rdfs:label "render model" ;
+    rdfs:comment "The exact model that rendered this media, as the render server named it: a checkpoint or repo id, not a family name. One value; do not repeat the key. Leave it out when unknown." ;
+    rdfs:domain pan:Media ;
+    rdfs:range xsd:string .
 
 pan:enrichmentCompleteDate a owl:DatatypeProperty ;
     rdfs:label "enrichment complete date" ;
@@ -740,6 +749,7 @@ pan:Media rdfs:subClassOf
     [ a owl:Restriction ; owl:onProperty pan:renderPrompt ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:renderRequestDate ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:punctumSteered ; owl:maxCardinality 1 ] ,
+    [ a owl:Restriction ; owl:onProperty pan:renderModel ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageTechnicalScore ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageTechnicalCritique ; owl:maxCardinality 1 ] ,
     [ a owl:Restriction ; owl:onProperty pan:imageAestheticScore ; owl:maxCardinality 1 ] ,

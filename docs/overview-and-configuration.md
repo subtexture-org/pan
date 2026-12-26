@@ -239,6 +239,8 @@ out.
 - `pan:punctumSteered` says whether Punctum steered the render: `true`, or
   `false` for a plain render. The steering settings themselves stay in the
   render request the file carries.
+- `pan:renderModel` names the exact model that rendered the media, as the
+  render server named it: a checkpoint or repo id, not a family name.
 
 Each date is RFC3339 with its zone, at most one per file. A file whose value
 is not such a date is refused whole.
