@@ -1288,4 +1288,6 @@ With `--dry-run` it only says what would be removed. Without, it says the
 same and asks you to type `purge`; it runs only at a terminal. There is no
 undo. Nothing outside the store's folder is touched: `pand`'s log, other
 stores holding copies of the same pictures, and the disk's free space and
-snapshots.
+snapshots. Neither are copies that other tools keep. A conversation
+transcript that showed a picture holds it, and so does a producer's record of
+what it sent. "No trace" means no trace in the store's folder.
