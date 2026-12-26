@@ -447,7 +447,7 @@ pub fn load_fragment_statements(
     refused.dedup();
     if !refused.is_empty() {
         return Err(anyhow!(
-            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate, pan:renderRequestDate, pan:punctumSteered and pan:renderModel are Pan's own); nothing was added",
+            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate, pan:renderRequestDate, pan:punctumSteered, pan:renderModel and pan:renderPrompt are Pan's own); nothing was added",
             refused.join(", ")
         ));
     }
@@ -516,12 +516,14 @@ fn producer_predicate_allowed(p: &str) -> bool {
     // pan:renderRequestDate is a third: when the render was requested is
     // the producer's to say. So is pan:punctumSteered: only the renderer
     // knows whether Punctum steered the render (per goodlux), and which
-    // model ran (pan:renderModel).
+    // model ran (pan:renderModel), and the prompt it was sent
+    // (pan:renderPrompt).
     p == format!("{PAN_NS}relatedToId")
         || p == format!("{PAN_NS}mediaCreatedDate")
         || p == format!("{PAN_NS}renderRequestDate")
         || p == format!("{PAN_NS}punctumSteered")
         || p == format!("{PAN_NS}renderModel")
+        || p == format!("{PAN_NS}renderPrompt")
         || !(p.starts_with(PAN_NS) || p == git_lex_id)
 }
 
@@ -1401,6 +1403,32 @@ pub(crate) mod tests {
             Some(format!("\"false\"^^{boolean}")),
             "a bare flag is typed as the boolean pan.ttl declares"
         );
+    }
+
+    #[test]
+    fn a_producer_gives_the_prompt_and_it_is_kept_exactly() {
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
+        let prompt = "  Line one, with <angle> & \"quotes\".\n\n\tIndented line: 夕暮れの港 \u{1F30A}\r\nlast line ends in spaces   ";
+        let escaped = prompt
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('\r', "&#13;");
+        let arrived = producer_packet(&format!(
+            "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\
+               <pan:renderPrompt>{escaped}</pan:renderPrompt>\
+             </rdf:Description>"
+        ));
+        let stored: Vec<String> = load_packet_statements(&arrived, image, &crate::Addresses::unscoped())
+            .unwrap()
+            .into_iter()
+            .filter(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/renderPrompt")
+            .filter_map(|q| match q.object {
+                Term::Literal(l) => Some(l.value().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stored, vec![prompt.to_string()]);
     }
 
     #[test]

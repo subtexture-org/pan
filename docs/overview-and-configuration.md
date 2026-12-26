@@ -241,6 +241,10 @@ out.
   render request the file carries.
 - `pan:renderModel` names the exact model that rendered the media, as the
   render server named it: a checkpoint or repo id, not a family name.
+- `pan:renderPrompt` is the prompt the render was sent. Pan stores the text
+  exactly as the XML parser reads it: nothing is trimmed or normalised. XML
+  itself turns a raw carriage return into a newline, so a producer that wants
+  one kept writes it as `&#13;`.
 
 Each date is RFC3339 with its zone, at most one per file. A file whose value
 is not such a date is refused whole.
