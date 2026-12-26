@@ -165,7 +165,6 @@ Run `pan` alone for the full help. `<org/store>` names a store the way
 | `pan delete <id> …` | Delete images or videos; they move to the trash |
 | `pan trash list [<org/store>]` | What is in the trash |
 | `pan trash restore <id> …` | Bring deleted media back |
-| `pan trash empty <org/store>` | Remove a store's trash from disk now |
 
 `pan query` runs stored queries, which are documents kept by git-lex. It
 works only inside a git-lex soul repository with `gitlexd` running. On a

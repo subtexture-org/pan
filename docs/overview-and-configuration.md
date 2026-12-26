@@ -46,6 +46,7 @@ You need a Rust toolchain. Storing video also needs `ffmpeg` on the `PATH`.
 | `pand check-config [file]` | Read a config file and say whether `pand` would accept it. Changes nothing and works whether or not `pand` is running. Without `[file]` it checks the config file `pand` would read. |
 | `pand rename-property <org/store> <from> <to>` | Rename one of Pan's own properties in everything one store holds. See [Maintenance](#maintenance). |
 | `pand move-addresses <org/store>` | Rewrite one store's addresses to begin with its squad and user. See [Maintenance](#maintenance). |
+| `pand purge <org/store> [--rejected] [--dry-run]` | Empty the trash and rewrite the graph and indexes so nothing removed leaves a trace; with `--rejected`, remove every rejected image first. See [Maintenance](#maintenance). |
 | `pand help` | Print every command. `pand --help` and `pand -h` do the same. |
 
 The daemon's log is printed in the terminal that started it and appended to
@@ -83,7 +84,6 @@ command uses the default store. `<pan/Video/id>` works wherever
 | `pan delete <id> …` | Delete images or videos. They move to the trash. |
 | `pan trash list [<org/store>]` | What is in the trash; every store when none is named. |
 | `pan trash restore <id> …` | Bring deleted media back. |
-| `pan trash empty <org/store>` | Remove everything in one store's trash from disk now. |
 
 `pan query` runs stored queries, which are documents kept by git-lex. It
 must be run inside a git-lex soul repository, and it fetches the query from
@@ -721,7 +721,7 @@ brought back.
 | delete | `pan delete '<pan/Image/id>' …` | `DELETE /pan/media/{id}` |
 | see what is in the trash | `pan trash list [<org/store>]` | `GET /pan/{org}/{store}/trash` |
 | bring one back | `pan trash restore '<pan/Image/id>' …` | `POST /pan/trash/{id}/restore` |
-| remove a store's trash from disk now | `pan trash empty <org/store>` | `DELETE /pan/{org}/{store}/trash` |
+| remove a store's trash from disk now | `pand purge <org/store>`, with pand stopped | none |
 
 **What a delete takes.** Everything that exists only because of that one
 media object: the file, the file as it arrived when Pan converted it to PNG,
@@ -734,9 +734,9 @@ another image's `pan:relatedToId` to it, or a reference held outside Pan.
 Those keep pointing at something that now answers 404.
 
 **When it is really gone.** After `trash_keep_days` (30 when absent) `pand`
-removes it from disk, at start and once a day. `pan trash empty` does the
-same for a whole store at once and asks for the store's name back first.
-Either way every file goes.
+removes it from disk, at start and once a day. `pand purge <org/store>`,
+run while pand is stopped, removes the whole trash at once (see
+[Purging a store](#purging-a-store-pand-purge)). Either way every file goes.
 
 **Restoring** is a recovery, like restoring from a backup. The object's own
 files, statements and vector index entries come back as they were. Nothing
@@ -1240,10 +1240,48 @@ that the soul's `.lex/repo.yml` names, for example
 stopped first. The command builds a new graph beside the old one, checks
 that the two hold the same number of statements, rewrites the store's record
 files, and only then puts the new graph in place. No image or video file is
-touched. The old graph is kept as `<store>/_ignore/oxigraph.before-address-move`
-until you delete it. A store whose addresses are already right is left
+touched. Once the new graph is in place, the old one is removed. A store whose addresses are already right is left
 alone. If the command is interrupted, `pand` will not open that store until
 the same command is run again.
 
 Use it once per store, when `pand`'s start-up log says that a store's
 addresses do not begin where its `.lex/repo.yml` says they should.
+
+### Purging a store: `pand purge`
+
+```
+pand purge <org/store> [--rejected] [--dry-run]
+```
+
+Removes for good what a store no longer holds, so that no trace of it is
+left anywhere in the store's folder. Use it before a store's folder is
+published. `pand` must be stopped first.
+
+Every purge:
+
+- removes the whole trash folder, whatever is in it;
+- removes anything else in `_ignore/` that Pan does not use, such as a copy
+  of the graph left by an older move of addresses;
+- writes every search index again from scratch, holding only the vectors
+  kept, with an empty journal (removing a vector only marks it dead in the
+  old file);
+- copies the graph into a new graph store that replaces the old one, which
+  is removed (the graph's database keeps removed statements in its files
+  until it compacts them).
+
+With `--rejected` it first removes every image and video marked
+`pan:isRejected true`: every file the graph names for it, any other file in
+the store named with its id, its statements and any statement pointing at
+it, and its vectors. Other media that pointed at it have their XMP written
+again.
+
+Last, it reads every statement in the new graph and every file left in the
+store for the ids, addresses and image hashes of everything removed, and
+compares any file the size of a removed one by its sha256. If anything is
+found it fails loudly and lists where.
+
+With `--dry-run` it only says what would be removed. Without, it says the
+same and asks you to type `purge`; it runs only at a terminal. There is no
+undo. Nothing outside the store's folder is touched: `pand`'s log, other
+stores holding copies of the same pictures, and the disk's free space and
+snapshots.

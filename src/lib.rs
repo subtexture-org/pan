@@ -54,6 +54,7 @@ pub mod instance;
 pub mod layout;
 pub mod npy;
 pub mod pngchunk;
+pub mod purge;
 pub mod signals;
 pub mod text;
 pub mod thumbnail;
@@ -3669,7 +3670,9 @@ impl Pan {
         let mut index_names: Vec<String> = locked(&self.indexes).keys().cloned().collect();
         if let Ok(rd) = fs::read_dir(&self.layout.hnsw_root) {
             for e in rd.filter_map(|e| e.ok()) {
-                if !e.path().join("index.usearch").exists() {
+                // An index not yet saved lives only in its journal, and the
+                // id may be in it all the same.
+                if !e.path().join("index.usearch").exists() && !e.path().join(INDEX_JOURNAL).exists() {
                     continue;
                 }
                 if let Some(n) = e.file_name().to_str() {
@@ -3686,12 +3689,16 @@ impl Pan {
             let handle = if let Some(handle) = in_memory {
                 handle
             } else {
+                // The key map answers without opening the index; an index
+                // with a journal may hold the id where the map does not say.
+                let dir = self.layout.hnsw_root.join(&name);
                 let known =
-                    fs::read_to_string(self.layout.hnsw_root.join(&name).join("keymap.json"))
+                    fs::read_to_string(dir.join("keymap.json"))
                         .ok()
                         .and_then(|raw| serde_json::from_str::<HashMap<String, u64>>(&raw).ok())
                         .map(|m| m.contains_key(id))
-                        .unwrap_or(false);
+                        .unwrap_or(false)
+                        || fs::metadata(dir.join(INDEX_JOURNAL)).is_ok_and(|m| m.len() > 0);
                 if !known {
                     continue;
                 }
@@ -3996,6 +4003,54 @@ impl Pan {
                 Err(e)
             }
         }
+    }
+
+    /// Write one index again from scratch, holding every vector it holds now
+    /// except those keyed by an id in `without`: a new index file, a new key
+    /// map and an empty journal. Taking a vector out only marks it dead, and
+    /// the next save folds the old file into the new one, so its bytes can
+    /// outlast it; a file written from scratch never held them. Answers how
+    /// many vectors the new file holds. With none left, the index's folder
+    /// is removed.
+    pub fn compact_index(&self, index_name: &str, without: &HashSet<String>) -> Result<usize> {
+        validate_index_name(index_name)?;
+        let dir = self.layout.hnsw_root.join(index_name);
+        let Some(handle) = self.index_handle(index_name)? else {
+            if dir.exists() {
+                fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
+            }
+            return Ok(0);
+        };
+        let mut guard = locked(&handle);
+        let mut live: Vec<(String, u64)> = guard
+            .id_to_key
+            .iter()
+            .filter(|(id, _)| !without.contains(*id))
+            .map(|(id, key)| (id.clone(), *key))
+            .collect();
+        live.sort_by_key(|(_, key)| *key);
+        if live.is_empty() {
+            drop(guard);
+            locked(&self.indexes).remove(index_name);
+            fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
+            return Ok(0);
+        }
+        let dim = guard.dim;
+        let mut fresh = VectorIndex::empty(&self.layout.hnsw_root, index_name, dim)?;
+        fresh.added_since.reserve(live.len().max(1024))?;
+        let mut buf = vec![0f32; dim];
+        for (id, key) in &live {
+            if !guard.get(*key, &mut buf)? {
+                return Err(anyhow!(
+                    "index {index_name} names {id} but holds no vector for it; nothing was written. \
+                     Rebuild the index from the vectors on disk first."
+                ));
+            }
+            fresh.add_in_memory(id, &buf, index_name)?;
+        }
+        fresh.save()?;
+        *guard = fresh;
+        Ok(live.len())
     }
 
     /// The work of [`Pan::rebuild_index`]: read the graph and the `.npy`

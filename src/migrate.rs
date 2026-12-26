@@ -20,8 +20,9 @@
 //!
 //! The store is never changed in place. A second store is built beside it
 //! from the first with every address rewritten, checked against it, and
-//! only then put in its place. The first is kept, renamed, and nothing here
-//! deletes it. The steps, in order:
+//! only then put in its place. The first is set aside until the second is
+//! in place, then removed (per goodlux: a move leaves no copy of the store
+//! behind). The steps, in order:
 //!
 //! 1. A marker file goes down. While it exists `Pan::open` refuses the
 //!    store, so no pand can serve it half moved.
@@ -30,7 +31,8 @@
 //!    understand, stops the move here with nothing changed.
 //! 3. The new store is built and its statement count compared.
 //! 4. The `.nq` files are rewritten, each one whole or not at all.
-//! 5. The stores change places and the marker is removed.
+//! 5. The stores change places, the marker is removed, and the old store is
+//!    removed.
 //!
 //! Stopped at any point, running the same move again finishes it: files
 //! already rewritten are recognised and left, a half-built new store is
@@ -57,7 +59,7 @@ const ONTOLOGY_ROOT: &str = "https://subtexture.org/ontology/";
 pub const IN_PROGRESS: &str = "address-move-in-progress";
 /// The store being built.
 const BUILDING: &str = "oxigraph.moving";
-/// The store as it was, kept.
+/// The store as it was, set aside while the new one is put in place.
 const KEPT: &str = "oxigraph.before-address-move";
 
 /// What a move did.
@@ -72,8 +74,6 @@ pub struct MoveReport {
     /// `.nq` files rewritten, and those that needed nothing.
     pub files_rewritten: usize,
     pub files_unchanged: usize,
-    /// Where the store as it was is kept.
-    pub kept: PathBuf,
 }
 
 /// Rewrites addresses from one root to another.
@@ -267,7 +267,7 @@ pub fn move_addresses(layout: &Layout, from: &str, to: &str, say: &dyn Fn(&str))
     if kept.exists() && !marker.exists() {
         bail!(
             "{} exists: this store's addresses were moved before and the store as it was is still kept there. \
-             Nothing was changed. Move or remove that folder first if another move is really meant.",
+             Nothing was changed. `pand purge` removes that folder; run it first if another move is really meant.",
             kept.display()
         );
     }
@@ -290,7 +290,7 @@ pub fn move_addresses(layout: &Layout, from: &str, to: &str, say: &dyn Fn(&str))
     }
     say(&format!("all files read; {to_rewrite} hold an address under {from}"));
 
-    let mut report = MoveReport { from: from.to_string(), to: to.to_string(), kept: kept.clone(), ..Default::default() };
+    let mut report = MoveReport { from: from.to_string(), to: to.to_string(), ..Default::default() };
 
     // 3. Build the new store beside the old one.
     if !resumed_after_swap {
@@ -373,7 +373,10 @@ pub fn move_addresses(layout: &Layout, from: &str, to: &str, say: &dyn Fn(&str))
         fs::rename(&building, &live).with_context(|| format!("rename {} to {}", building.display(), live.display()))?;
     }
     fs::remove_file(&marker).with_context(|| format!("remove {}", marker.display()))?;
-    say(&format!("done; the store as it was is kept at {}", kept.display()));
+    // The new store was counted against it before the swap; the old one is
+    // no longer needed.
+    fs::remove_dir_all(&kept).with_context(|| format!("remove the old store at {}", kept.display()))?;
+    say("done; the old store is removed");
     Ok(report)
 }
 
@@ -469,7 +472,7 @@ mod tests {
     fn quiet(_: &str) {}
 
     #[test]
-    fn a_store_is_moved_whole_and_the_old_one_is_kept() {
+    fn a_store_is_moved_whole_and_the_old_one_is_removed() {
         let (_dir, layout) = store_on_disk();
         let r = move_addresses(&layout, PLATFORM_ROOT, TO, &quiet).unwrap();
         assert_eq!((r.statements, r.statements_changed, r.files_rewritten, r.files_unchanged), (3, 3, 2, 0));
@@ -484,15 +487,15 @@ mod tests {
             assert!(!q.contains("<https://subtexture.org/pan/") && !q.contains("<https://subtexture.org/copia/"), "{q}");
         }
         drop(store);
-        // The store as it was is beside it, untouched.
-        let old = Store::open(&r.kept).unwrap();
-        assert!(old.iter().all(|q| q.unwrap().to_string().contains("<https://subtexture.org/pan/NamedGraph/pan>")));
+        // The store as it was is gone.
+        assert!(!layout.pocket.join(KEPT).exists());
         // The files moved with it; a file that is not a record file did not.
         let record = fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.nq")).unwrap();
         assert!(record.contains("/mysquad/alice/copia/Moment/m1") && !record.contains("<https://subtexture.org/pan/"));
         assert!(fs::read_to_string(layout.pocket.join("ImageSet/s.nq")).unwrap().contains("/mysquad/alice/pan/Image/a"));
         assert!(fs::read_to_string(layout.media_root.join("image/enrichment/pose/a.pose.m.json")).unwrap().contains("https://subtexture.org/pan/Image/a"));
-        // A second move over a store already moved is refused, loudly.
+        // A copy kept by an older move is refused, loudly.
+        fs::create_dir_all(layout.pocket.join(KEPT)).unwrap();
         assert!(move_addresses(&layout, PLATFORM_ROOT, TO, &quiet).unwrap_err().to_string().contains("moved before"));
     }
 

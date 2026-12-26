@@ -1495,7 +1495,7 @@ pub struct RestoredOut {
 }
 
 #[utoipa::path(delete, path = "/pan/media/{id}", tag = "media", params(("id" = String, Path)),
-    responses((status = 200, body = TrashedOut, description = "Deleted: gone from the graph, the search indexes and every route, and moved to the store's trash, where it stays for trash_keep_days (30) and can be restored. After that, or when the trash is emptied, every file is removed for good."), (status = 404, body = ErrorBody)))]
+    responses((status = 200, body = TrashedOut, description = "Deleted: gone from the graph, the search indexes and every route, and moved to the store's trash, where it stays for trash_keep_days (30) and can be restored. After that every file is removed for good; `pand purge` removes the whole trash at once."), (status = 404, body = ErrorBody)))]
 async fn delete_media(
     State(d): State<Shared>,
     axum::Extension(seen): axum::Extension<super::identity::Seen>,
@@ -1539,21 +1539,6 @@ async fn store_trash(
     let store = store_named(&d, Some(&store_id), Need::Read)?;
     let list = store.pan.trash_list().map_err(map_err)?;
     Ok(Json(list.into_iter().map(|t| trashed_out(&d, &store.entry.id, t)).collect()))
-}
-
-#[utoipa::path(delete, path = "/pan/{org}/{store}/trash", tag = "media", params(("org" = String, Path, description = "the store's org: the squad, or default"), ("store" = String, Path, description = "the store's name: a soul's user name, or a shared store's own name; GET /pan/stores lists both")),
-    responses((status = 200, body = Vec<TrashedOut>, description = "Emptied: everything listed is removed from disk for good. There is no undo."), (status = 404, body = ErrorBody)))]
-async fn empty_store_trash(
-    State(d): State<Shared>,
-    StoreKey(store_id): StoreKey,
-) -> Result<Json<Vec<TrashedOut>>, ApiError> {
-    let store = store_named(&d, Some(&store_id), Need::Write)?;
-    let s2 = store.clone();
-    let gone = tokio::task::spawn_blocking(move || s2.pan.trash_empty())
-        .await
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(map_err)?;
-    Ok(Json(gone.into_iter().map(|t| trashed_out(&d, &store.entry.id, t)).collect()))
 }
 
 #[utoipa::path(post, path = "/pan/trash/{id}/restore", tag = "media", params(("id" = String, Path, description = "<pan/Image/x>, <pan/Video/x> or the bare id of something in a store's trash")),
@@ -3280,7 +3265,7 @@ async fn videoset_remove(
 #[derive(OpenApi)]
 #[openapi(
     info(title = "pand", description = "The Pan daemon: every media store on this machine, one door. This document IS the interface spec."),
-    paths(health, whoami, stores, deliver, deliver_to, get_media, get_thumbnail, get_embedding, delete_media, delete_plan, store_trash, empty_store_trash, restore_trashed, get_facts, get_state, set_fields, unset_fields, query, search, similar_faces, rebuild_index, store_embeddings, store_vectors, store_score, store_images_changed, store_sparql_get, store_sparql_post,
+    paths(health, whoami, stores, deliver, deliver_to, get_media, get_thumbnail, get_embedding, delete_media, delete_plan, store_trash, restore_trashed, get_facts, get_state, set_fields, unset_fields, query, search, similar_faces, rebuild_index, store_embeddings, store_vectors, store_score, store_images_changed, store_sparql_get, store_sparql_post,
           imagesets, store_imagesets, create_imageset, create_store_imageset, get_imageset, get_store_imageset, store_imageset_add, store_imageset_export, delete_imageset, imageset_add, imageset_remove,
           videosets, store_videosets, create_videoset, create_store_videoset, get_videoset, delete_videoset, videoset_add, videoset_remove, imageset_set, videoset_set, rename_namespace, retype_dates, redo, add_xmp),
     components(schemas(HealthResponse, WhoAmI, TrashedOut, RestoredOut, StoreInfo, IndexInfo, Delivered, FactsResponse, StageStatus, StateResponse, QueryBody, SearchBody, SearchResponse, Hit, FaceHit, SimilarFacesResponse, IndexRebuildResponse, ErrorBody,
@@ -3305,7 +3290,7 @@ pub fn router(d: Shared) -> Router {
         .route("/media/{id}/embedding", get(get_embedding))
         .route("/media/{id}/delete-plan", get(delete_plan))
         .route("/trash/{id}/restore", post(restore_trashed))
-        .route("/{org}/{store}/trash", get(store_trash).delete(empty_store_trash))
+        .route("/{org}/{store}/trash", get(store_trash))
         .route("/media/{id}/facts", get(get_facts))
         .route("/media/{id}/state", get(get_state))
         .route("/media/{id}/set", post(set_fields))

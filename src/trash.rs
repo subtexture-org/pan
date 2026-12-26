@@ -17,8 +17,8 @@
 //! query finds it. The trash is not in the graph.
 //!
 //! An item stays 30 days (`trash_keep_days` in config.yml), then pand removes
-//! it for good at start and once a day. Emptying the trash removes
-//! everything in it now. Either way that is the real delete: every file,
+//! it for good at start and once a day. `pand purge` removes the whole
+//! trash at once, with pand stopped. Either way that is the real delete: every file,
 //! the one it arrived as included.
 //!
 //! Restoring is a recovery, like restoring from a backup. The item's own
@@ -390,15 +390,6 @@ impl Pan {
     fn trash_destroy(&self, note: &Trashed) -> Result<()> {
         let dir = self.trash_dir(&bare_id(&note.id));
         fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))
-    }
-
-    /// Remove everything in the trash for good. Returns what was removed.
-    pub fn trash_empty(&self) -> Result<Vec<Trashed>> {
-        let all = self.trash_list()?;
-        for note in &all {
-            self.trash_destroy(note)?;
-        }
-        Ok(all)
     }
 
     /// Remove for good whatever has been in the trash longer than

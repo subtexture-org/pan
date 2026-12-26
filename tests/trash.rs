@@ -150,7 +150,7 @@ fn a_restore_survives_a_restart_and_names_a_set_that_is_gone() {
 }
 
 #[test]
-fn old_trash_is_removed_for_good_and_emptying_removes_all_of_it() {
+fn old_trash_is_removed_for_good() {
     let dir = tempfile::tempdir().unwrap();
     let store = Pan::open(dir.path()).unwrap();
     let old = store.put(&jpeg(4), Some("image/jpeg")).unwrap();
@@ -169,9 +169,49 @@ fn old_trash_is_removed_for_good_and_emptying_removes_all_of_it() {
     assert_eq!(purged[0].id, format!("<pan/Image/{}>", old.id));
     assert!(!store.trash_root().join(&old.id).exists(), "every file of it is gone from disk");
     assert_eq!(store.trash_list().unwrap().len(), 1, "the fresh one stays");
+    assert!(walk(&store.layout.media_root).is_empty(), "neither image left anything in the store");
+}
 
-    let emptied = store.trash_empty().unwrap();
-    assert_eq!(emptied.len(), 1);
-    assert!(walk(&store.trash_root()).is_empty(), "an emptied trash holds no file at all");
-    assert!(walk(&store.layout.media_root).is_empty(), "and neither image left anything in the store");
+#[test]
+fn a_delete_reaches_an_index_that_lives_only_in_its_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = {
+        let store = Pan::open(dir.path()).unwrap();
+        let a = store.put(&jpeg(6), Some("image/jpeg")).unwrap();
+        store.add_vector(&a.id, "journal-only", &unit(3.0)).unwrap();
+        a.id
+    };
+    // As pand leaves an index between a crash and its first save: no index
+    // file and no key map, only the journal's one record.
+    let idx = dir.path().join("_ignore/hnsw/journal-only");
+    std::fs::remove_file(idx.join("index.usearch")).unwrap();
+    std::fs::remove_file(idx.join("keymap.json")).unwrap();
+    let mut record = Vec::new();
+    record.extend_from_slice(&(id.len() as u32).to_le_bytes());
+    record.extend_from_slice(id.as_bytes());
+    let v = unit(3.0);
+    record.extend_from_slice(&(v.len() as u32).to_le_bytes());
+    for x in &v {
+        record.extend_from_slice(&x.to_le_bytes());
+    }
+    std::fs::write(idx.join("added.journal"), record).unwrap();
+    assert!(Pan::open(dir.path()).unwrap().stored_vector(&id, "journal-only").unwrap().is_some());
+    // Saved again on that close, so made journal-only once more.
+    std::fs::remove_file(idx.join("index.usearch")).ok();
+    std::fs::remove_file(idx.join("keymap.json")).ok();
+    let mut again = Vec::new();
+    again.extend_from_slice(&(id.len() as u32).to_le_bytes());
+    again.extend_from_slice(id.as_bytes());
+    again.extend_from_slice(&(v.len() as u32).to_le_bytes());
+    for x in &v {
+        again.extend_from_slice(&x.to_le_bytes());
+    }
+    std::fs::write(idx.join("added.journal"), again).unwrap();
+    {
+        // Opened again, the index is not in memory until something asks.
+        let store = Pan::open(dir.path()).unwrap();
+        store.delete(&id).unwrap();
+    }
+    let store = Pan::open(dir.path()).unwrap();
+    assert!(store.stored_vector(&id, "journal-only").unwrap().is_none(), "the deleted image's vector is out after a restart");
 }

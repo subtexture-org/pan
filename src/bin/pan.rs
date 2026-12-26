@@ -98,8 +98,6 @@ fn usage() -> ! {
                Bring deleted media back: its file, its captions and other\n      \
                records, its place in search. A set it was in that has since\n      \
                been deleted is named, not remade.\n  \
-           pan trash empty <org/store>\n      \
-               Remove everything in one store's trash from disk now. No undo.\n  \
            pan import <org/store> <folder|file.parquet> [--set <id>] [--limit N] [--shuffle]\n      \
                       [--image COL] [--title COL] [--description COL]\n      \
                Put many pictures in the Pan: every image in a folder (walked\n      \
@@ -655,43 +653,6 @@ fn main() -> Result<()> {
                         .with_context(|| format!("{id}: stopped here; the ones after it were not touched"))?;
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
-                    Ok(())
-                }
-                ("empty", [store]) => {
-                    // Irreversible, so it says what it is about to do and
-                    // asks for the store's name back, as deleting a set does.
-                    let v = check(
-                        c.get(format!("{base}/{store}/trash"))
-                            .send()
-                            .map_err(not_running)?,
-                    )?;
-                    let items = v.as_array().cloned().unwrap_or_default();
-                    if items.is_empty() {
-                        eprintln!("The trash of {store} is empty. Nothing to do.");
-                        return Ok(());
-                    }
-                    let bytes: u64 = items.iter().filter_map(|t| t.get("bytes").and_then(|b| b.as_u64())).sum();
-                    eprintln!(
-                        "This removes {} deleted media from disk for good ({}), every file of each one.\n\
-                         There is no undo.\n\
-                         Type the store's name ({store}) to confirm, or anything else to stop:",
-                        items.len(),
-                        megabytes(bytes)
-                    );
-                    let mut answer = String::new();
-                    std::io::stdin().read_line(&mut answer).context("read the confirmation")?;
-                    if answer.trim() != store.as_str() {
-                        bail!("not confirmed. Nothing was removed.");
-                    }
-                    let gone = check(
-                        c.delete(format!("{base}/{store}/trash"))
-                            .send()
-                            .map_err(not_running)?,
-                    )?;
-                    eprintln!(
-                        "{} removed for good.",
-                        gone.as_array().map(|g| g.len()).unwrap_or(0)
-                    );
                     Ok(())
                 }
                 _ => usage(),
