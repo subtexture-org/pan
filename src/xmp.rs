@@ -447,7 +447,7 @@ pub fn load_fragment_statements(
     refused.dedup();
     if !refused.is_empty() {
         return Err(anyhow!(
-            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate, pan:renderRequestDate and pan:punctumSteered are Pan's own); nothing was added",
+            "XMP to add carries {} that a producer may not write (pan: fields other than pan:relatedToId, pan:mediaCreatedDate, pan:renderRequestDate, pan:punctumSteered and pan:renderModel are Pan's own); nothing was added",
             refused.join(", ")
         ));
     }
@@ -515,11 +515,13 @@ fn producer_predicate_allowed(p: &str) -> bool {
     let git_lex_id = format!("{}id", crate::config::GIT_LEX_NS);
     // pan:renderRequestDate is a third: when the render was requested is
     // the producer's to say. So is pan:punctumSteered: only the renderer
-    // knows whether Punctum steered the render (per goodlux).
+    // knows whether Punctum steered the render (per goodlux), and which
+    // model ran (pan:renderModel).
     p == format!("{PAN_NS}relatedToId")
         || p == format!("{PAN_NS}mediaCreatedDate")
         || p == format!("{PAN_NS}renderRequestDate")
         || p == format!("{PAN_NS}punctumSteered")
+        || p == format!("{PAN_NS}renderModel")
         || !(p.starts_with(PAN_NS) || p == git_lex_id)
 }
 
@@ -1399,6 +1401,22 @@ pub(crate) mod tests {
             Some(format!("\"false\"^^{boolean}")),
             "a bare flag is typed as the boolean pan.ttl declares"
         );
+    }
+
+    #[test]
+    fn a_producer_names_the_model_that_rendered_it() {
+        let image = "https://subtexture.org/pan/Image/wxyz2345";
+        let arrived = producer_packet(
+            "<rdf:Description rdf:about=\"\" xmlns:pan=\"https://subtexture.org/ontology/pan/\">\
+               <pan:renderModel>example_model_v1.safetensors</pan:renderModel>\
+             </rdf:Description>",
+        );
+        let model = load_packet_statements(&arrived, image, &crate::Addresses::unscoped())
+            .unwrap()
+            .into_iter()
+            .find(|q| q.predicate.as_str() == "https://subtexture.org/ontology/pan/renderModel")
+            .map(|q| q.object.to_string());
+        assert_eq!(model.as_deref(), Some("\"example_model_v1.safetensors\""));
     }
 
     #[test]
