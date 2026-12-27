@@ -85,11 +85,15 @@ pub struct Daemon {
     /// old (issue #71: the count queries take seconds on a large store).
     pub counts_cache: Mutex<HashMap<String, (Instant, crate::StoreCounts)>>,
     /// stage name → until when the WHOLE stage is held. Set when a call fails
-    /// before reaching the model (connection refused/reset/timeout): the server
-    /// is down, so walking the rest of the batch would only fail the same
-    /// way, image after image. One try per stage per hold, then the batch
-    /// resumes.
+    /// before reaching the model (connection refused/reset/timeout) or the
+    /// server answers that it cannot serve (5xx, 429): walking the rest of
+    /// the batch would only fail the same way, image after image. One try
+    /// per stage per hold, then the batch resumes.
     pub stage_hold: Mutex<HashMap<String, Instant>>,
+    /// stage name → how many holds in a row that stage has had with no
+    /// call recorded in between. Each one waits twice as long as the last,
+    /// up to a ceiling; a recorded call clears it.
+    pub stage_strikes: Mutex<HashMap<String, u32>>,
     /// stage name → how many requests that stage may have open, kept for
     /// the life of the process so what a stage learned outlasts one pass.
     pub gates: Mutex<HashMap<String, Arc<flow::Gate>>>,
@@ -170,6 +174,7 @@ impl Daemon {
             counters: Counters::default(),
             counts_cache: Mutex::new(HashMap::new()),
             stage_hold: Mutex::new(HashMap::new()),
+            stage_strikes: Mutex::new(HashMap::new()),
             gates: Mutex::new(HashMap::new()),
             started: Instant::now(),
             started_at: chrono::Utc::now(),
