@@ -371,10 +371,26 @@ pub const REFILL_FOR: Duration = Duration::from_secs(600);
 /// the journal at once, so this bounds only what a power loss can take.
 pub const FLUSH_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How long a whole stage waits after a call failed before reaching the model
-/// (connection refused / reset / timeout). One try per hold; the server
-/// being down is not a fact about the image.
+/// How long a whole stage first waits after its server could not serve: a
+/// call failed before reaching the model (connection refused / reset /
+/// timeout), or the server answered 5xx or 429. One try per hold; the server
+/// being down is not a fact about the image. Each hold in a row with no call
+/// recorded in between waits twice as long, up to [`SERVER_DOWN_LONGEST`],
+/// so a server that stays down is asked a few times an hour, not a hundred
+/// times a second.
 const SERVER_DOWN_HOLD: Duration = Duration::from_secs(5);
+const SERVER_DOWN_LONGEST: Duration = Duration::from_secs(300);
+
+/// How long the next hold of a stage lasts after `strikes` holds in a row
+/// (counting this one). A `Retry-After` from the server wins, up to the
+/// same ceiling.
+fn server_down_hold(strikes: u32, retry_after_secs: Option<u64>) -> Duration {
+    if let Some(s) = retry_after_secs {
+        return Duration::from_secs(s.clamp(1, SERVER_DOWN_LONGEST.as_secs()));
+    }
+    let doubled = SERVER_DOWN_HOLD.saturating_mul(1u32 << strikes.saturating_sub(1).min(16));
+    doubled.min(SERVER_DOWN_LONGEST)
+}
 /// How long a stage waits after the server refuses pand itself (401, 403):
 /// long enough not to flood it, short enough to resume soon after it lets
 /// pand in.
@@ -432,7 +448,9 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     let work = next_work(&d, &store, stage, &ep, link, &flying, BATCH).await?;
     // The stage's gate says how many requests may be open; the next image
     // goes when it allows. A refused call is sent again later.
-    let mut n = work.len();
+    // What the pass returns: calls recorded. A failed or busy call is not
+    // work done, so a pass where every call fails lets the loop rest.
+    let mut recorded = 0usize;
     let mut started = Instant::now();
     let mut stopped = false;
     let gate = crate::locked(&d.gates)
@@ -501,7 +519,6 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         if ep.adaptive && !stopped && set.len() < low {
             match next_work(&d, &store, stage, &ep, link, &flying, low * 2 - set.len()).await {
                 Ok(more) => {
-                    n += more.len();
                     for item in more {
                         flying.insert(item.id.clone());
                         send(&mut set, item);
@@ -560,6 +577,8 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         match result {
             Ok(()) => {
                 d.clear_attempt(&store.entry.id, &item.id, stage);
+                crate::locked(&d.stage_strikes).remove(stage);
+                recorded += 1;
                 log_call("recorded", None);
                 tracing::info!(store = %store.entry.id, id = %item.id, stage, model = %ep.label(), "recorded");
             }
@@ -572,10 +591,17 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 tracing::warn!(store = %store.entry.id, id = %item.id, stage, terminal, "stage failed: {msg}");
                 // Failed before reaching the model: the SERVER is down, not the
                 // image. Hold the address and drop the rest of this batch.
-                let server_down = !terminal
+                let unreachable = !terminal
                     && (msg.contains("error sending request")
                         || msg.contains("connection")
                         || msg.contains("timed out"));
+                // The server answered, but cannot serve: 5xx, or 429 on a
+                // stage that does not pace itself. The next image would get
+                // the same answer, so the stage holds as if the server were
+                // down.
+                let status = meta.as_ref().and_then(|m| m.status);
+                let cannot_serve = !terminal && matches!(status, Some(s) if s >= 500 || s == 429);
+                let server_down = unreachable || cannot_serve;
                 let quota = !terminal && msg.contains("402 quota exceeded");
                 let refused = !terminal && msg.contains(super::client::CALLER_REFUSED);
                 let wrong_model = !terminal && msg.starts_with(WRONG_MODEL);
@@ -587,8 +613,10 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                     "quota"
                 } else if refused {
                     "refused"
-                } else if server_down {
+                } else if unreachable {
                     "unreachable"
+                } else if cannot_serve {
+                    "unavailable"
                 } else {
                     "transient"
                 };
@@ -615,16 +643,23 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                     stopped = true;
                     set.abort_all();
                 } else if server_down {
-                    crate::locked(&d.stage_hold)
-                        .insert(stage.to_string(), Instant::now() + SERVER_DOWN_HOLD);
-                    tracing::warn!(stage, url = %target.url, "endpoint unreachable — holding it for {}s, waiting", SERVER_DOWN_HOLD.as_secs());
+                    let strikes = {
+                        let mut s = crate::locked(&d.stage_strikes);
+                        let n = s.entry(stage.to_string()).or_insert(0);
+                        *n = n.saturating_add(1);
+                        *n
+                    };
+                    let hold = server_down_hold(strikes, meta.as_ref().and_then(|m| m.retry_after_secs));
+                    crate::locked(&d.stage_hold).insert(stage.to_string(), Instant::now() + hold);
+                    let what = if unreachable { "endpoint unreachable" } else { "endpoint cannot serve" };
+                    tracing::warn!(stage, url = %target.url, strikes, "{what} — holding the stage for {}s, waiting", hold.as_secs());
                     stopped = true;
                     set.abort_all();
                 }
             }
         }
     }
-    Ok(n)
+    Ok(recorded)
 }
 
 /// Up to `want` pending images for one stage of one store, newest first,
@@ -1220,6 +1255,20 @@ mod caption_failure_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_that_stays_down_is_asked_less_and_less_often() {
+        use super::server_down_hold as hold;
+        use std::time::Duration;
+        assert_eq!(hold(1, None), Duration::from_secs(5));
+        assert_eq!(hold(2, None), Duration::from_secs(10));
+        assert_eq!(hold(4, None), Duration::from_secs(40));
+        assert_eq!(hold(7, None), Duration::from_secs(300));
+        assert_eq!(hold(1000, None), Duration::from_secs(300));
+        assert_eq!(hold(3, Some(30)), Duration::from_secs(30));
+        assert_eq!(hold(1, Some(0)), Duration::from_secs(1));
+        assert_eq!(hold(1, Some(99_999)), Duration::from_secs(300));
+    }
+
     use super::*;
 
     fn answer(model: &str) -> serde_json::Map<String, serde_json::Value> {
