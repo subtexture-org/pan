@@ -401,14 +401,14 @@ const SERVER_DOWN_HOLD: Duration = Duration::from_secs(5);
 const SERVER_DOWN_LONGEST: Duration = Duration::from_secs(300);
 
 /// How long the next hold of a stage lasts after `strikes` holds in a row
-/// (counting this one). A `Retry-After` from the server wins, up to the
+/// (counting this one). A `Retry-After` from the server is the least it
+/// waits, never less than the doubling: a server that keeps saying
+/// `Retry-After: 0` still gets asked less and less often. Both stop at the
 /// same ceiling.
 fn server_down_hold(strikes: u32, retry_after_secs: Option<u64>) -> Duration {
-    if let Some(s) = retry_after_secs {
-        return Duration::from_secs(s.clamp(1, SERVER_DOWN_LONGEST.as_secs()));
-    }
     let doubled = SERVER_DOWN_HOLD.saturating_mul(1u32 << strikes.saturating_sub(1).min(16));
-    doubled.min(SERVER_DOWN_LONGEST)
+    let asked = Duration::from_secs(retry_after_secs.unwrap_or(0));
+    doubled.max(asked).min(SERVER_DOWN_LONGEST)
 }
 /// How long a stage waits after the server refuses pand itself (401, 403):
 /// long enough not to flood it, short enough to resume soon after it lets
@@ -623,6 +623,12 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                     None => (format!("{e:#}"), false),
                 };
                 tracing::warn!(store = %store.entry.id, id = %item.id, stage, terminal, "stage failed: {msg}");
+                // A terminal answer is a fact about the image, and the
+                // server that gave it is serving: the next outage starts
+                // from the shortest hold again.
+                if terminal {
+                    crate::locked(&d.stage_strikes).remove(stage);
+                }
                 // Failed before reaching the model: the SERVER is down, not the
                 // image. Hold the address and drop the rest of this batch.
                 let unreachable = !terminal
@@ -1318,8 +1324,12 @@ mod tests {
         assert_eq!(hold(4, None), Duration::from_secs(40));
         assert_eq!(hold(7, None), Duration::from_secs(300));
         assert_eq!(hold(1000, None), Duration::from_secs(300));
+        // Retry-After is the least the stage waits, and never less than
+        // the doubling.
         assert_eq!(hold(3, Some(30)), Duration::from_secs(30));
-        assert_eq!(hold(1, Some(0)), Duration::from_secs(1));
+        assert_eq!(hold(1, Some(0)), Duration::from_secs(5));
+        assert_eq!(hold(5, Some(0)), Duration::from_secs(80));
+        assert_eq!(hold(5, Some(2)), Duration::from_secs(80));
         assert_eq!(hold(1, Some(99_999)), Duration::from_secs(300));
     }
 

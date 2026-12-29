@@ -436,10 +436,10 @@ When a call fails:
 
 | What happened | What `pand` does |
 |---|---|
-| The server cannot be reached, or the call times out | The whole stage waits five seconds and tries again. |
+| The server cannot be reached, the call times out, or it answers `429` or `503` without `adaptive`, or any other `5xx` | The whole stage waits five seconds, then twice as long each time this repeats, up to five minutes. A `Retry-After` header can make the wait longer, never shorter. An answer for an image (recorded, or a `4xx`) starts the count again. The image is asked again. |
 | `402` | The provider account is out of credit. The whole stage waits ten minutes. |
 | The answer names a different model than the config (`dino`, `embed-8b`, `siglip2`, `iqa`, `face-affect`) | Nothing is written. The whole stage waits ten minutes. |
-| `429` or `503` without `adaptive`, any other `5xx`, an unreadable answer | The image waits ten minutes and is asked again. |
+| An unreadable answer | The image waits ten minutes and is asked again. |
 | `422` or another `4xx` | The same: the image waits ten minutes and is asked again. The log marks it `terminal`. |
 
 Nothing is given up for good. A fixed config or a repaired server clears
