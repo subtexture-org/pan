@@ -160,6 +160,8 @@ struct ConfigYml {
     backfill_since: Option<String>,
     #[serde(default)]
     enrich_priority: Vec<String>,
+    #[serde(default)]
+    enrich_skip_picked: bool,
     /// How many days of model-call log files to keep under
     /// `<config dir>/logs/calls/`. Absent = 30.
     log_keep_days: Option<u32>,
@@ -208,6 +210,10 @@ pub struct DaemonConfig {
     /// stores not listed. Listed stores share turns among themselves as
     /// all stores do. Absent or empty = every store takes turns.
     pub enrich_priority: Vec<String>,
+    /// Leave images marked `pan:isPicked true` out of every stage, as
+    /// rejected ones always are. Default false: a pick is an ordinary
+    /// keeper. Set back to false, they are pending again.
+    pub enrich_skip_picked: bool,
     /// Retention of the model-call log, in days (a setting, default one
     /// month). Files older than this under
     /// `<config dir>/logs/calls/` are removed at start and once a day.
@@ -650,6 +656,7 @@ impl DaemonConfig {
             models,
             backfill_since: yml.backfill_since.filter(|s| !s.trim().is_empty()),
             enrich_priority: yml.enrich_priority,
+            enrich_skip_picked: yml.enrich_skip_picked,
             log_keep_days: yml
                 .log_keep_days
                 .unwrap_or(super::calllog::DEFAULT_KEEP_DAYS),
