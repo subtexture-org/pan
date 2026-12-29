@@ -2718,11 +2718,14 @@ impl Pan {
         for iri in scene.union(&long) {
             w.set_needs(iri, scene.contains(iri), long.contains(iri));
         }
+        for s in rows("SELECT ?s WHERE { ?s pan:isRejected ?r . FILTER(STR(?r) = \"true\") }")? {
+            w.set_rejected(&get(&s, "s"), true);
+        }
         Ok(w)
     }
 
-    /// Re-read the two gate facts for one image from the graph, after a
-    /// write that may have set or removed them by hand.
+    /// Re-read the two gate facts and the rejected mark for one image from
+    /// the graph, after a write that may have set or removed them by hand.
     fn refresh_needs(&self, id: &str) {
         let Ok(Some(subject)) = self.subject_for(id) else {
             return;
@@ -2739,9 +2742,20 @@ impl Pan {
                 .is_some()
         };
         let (scene, long) = (has("sceneObjects"), has("longCaption"));
+        let rejected = self
+            .store
+            .quads_for_pattern(
+                Some((&subject).into()),
+                Some(pan_iri("isRejected").as_ref()),
+                None,
+                Some(self.addr.graph().as_ref()),
+            )
+            .filter_map(|q| q.ok())
+            .any(|q| matches!(&q.object, oxigraph::model::Term::Literal(l) if l.value() == "true"));
         self.changed();
         if let Some(w) = locked(&self.work).as_mut() {
             w.set_needs(subject.as_str(), scene, long);
+            w.set_rejected(subject.as_str(), rejected);
         }
     }
 

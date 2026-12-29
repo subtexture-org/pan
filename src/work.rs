@@ -86,6 +86,10 @@ pub struct WorkIndex {
     /// the embedding needs the long caption.
     has_scene_objects: HashSet<String>,
     has_long_caption: HashSet<String>,
+    /// Images marked `pan:isRejected true`. No stage is handed one: a
+    /// rejected image is on its way out, and a model call on it is paid
+    /// for nothing.
+    rejected: HashSet<String>,
     /// Images with a `pan:thumbnail`, for the counts only.
     thumbnails: HashSet<String>,
     /// Each image's `pan:updatedDate`, in date order then IRI, for the
@@ -180,6 +184,14 @@ impl WorkIndex {
         }
     }
 
+    pub fn set_rejected(&mut self, iri: &str, on: bool) {
+        if on {
+            self.rejected.insert(iri.to_string());
+        } else {
+            self.rejected.remove(iri);
+        }
+    }
+
     pub fn remove_image(&mut self, iri: &str) {
         if !self.known.remove(iri) {
             return;
@@ -191,6 +203,7 @@ impl WorkIndex {
         self.complete.remove(iri);
         self.has_scene_objects.remove(iri);
         self.has_long_caption.remove(iri);
+        self.rejected.remove(iri);
         self.thumbnails.remove(iri);
         self.videos.remove(iri);
         if let Some((at, _)) = self.updated_at.remove(iri) {
@@ -323,6 +336,11 @@ impl WorkIndex {
                 "longCaption" => {
                     self.has_long_caption.insert(s);
                 }
+                "isRejected" => {
+                    if let Some(v) = lit(q) {
+                        self.set_rejected(&s, v == "true");
+                    }
+                }
                 "thumbnail" => {
                     self.thumbnails.insert(s);
                 }
@@ -408,7 +426,7 @@ impl WorkIndex {
                     break;
                 }
             }
-            if done.is_some_and(|d| d.contains(&r.iri)) {
+            if done.is_some_and(|d| d.contains(&r.iri)) || self.rejected.contains(&r.iri) {
                 continue;
             }
             let gated = match &gate {
