@@ -154,6 +154,8 @@ struct ConfigYml {
     #[serde(default)]
     models: BTreeMap<String, ModelEndpoint>,
     backfill_since: Option<String>,
+    #[serde(default)]
+    enrich_priority: Vec<String>,
     /// How many days of model-call log files to keep under
     /// `<config dir>/logs/calls/`. Absent = 30.
     log_keep_days: Option<u32>,
@@ -197,6 +199,11 @@ pub struct DaemonConfig {
     /// same shape as pan:createdDate) are never handed to a stage. Newest
     /// first still applies above it. Absent = no floor, walk everything.
     pub backfill_since: Option<String>,
+    /// Stores (`org/name`) every stage finishes first. While one of them
+    /// has an image waiting for a stage, that stage gives no turn to the
+    /// stores not listed. Listed stores share turns among themselves as
+    /// all stores do. Absent or empty = every store takes turns.
+    pub enrich_priority: Vec<String>,
     /// Retention of the model-call log, in days (a setting, default one
     /// month). Files older than this under
     /// `<config dir>/logs/calls/` are removed at start and once a day.
@@ -638,6 +645,7 @@ impl DaemonConfig {
             port: yml.port.unwrap_or(DEFAULT_PORT),
             models,
             backfill_since: yml.backfill_since.filter(|s| !s.trim().is_empty()),
+            enrich_priority: yml.enrich_priority,
             log_keep_days: yml
                 .log_keep_days
                 .unwrap_or(super::calllog::DEFAULT_KEEP_DAYS),
@@ -645,6 +653,11 @@ impl DaemonConfig {
     }
 
     /// The stages pand will actually run: configured AND enabled.
+    /// Whether every stage finishes this store before the unlisted ones.
+    pub fn is_priority(&self, store: &str) -> bool {
+        self.enrich_priority.iter().any(|p| p == store)
+    }
+
     pub fn active_models(&self) -> impl Iterator<Item = (&String, &ModelEndpoint)> {
         self.models.iter().filter(|(_, m)| m.enabled)
     }

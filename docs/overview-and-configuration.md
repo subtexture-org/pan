@@ -310,6 +310,7 @@ default: ~/.pan                          # where `pan put <file>` lands when no 
 media_volume: /mnt/media/pan             # optional
 port: 7403
 backfill_since: "2026-09-07T04:15:45-07:00"   # optional
+enrich_priority: [org/store]                  # optional
 log_keep_days: 30
 trash_keep_days: 30
 models:
@@ -339,6 +340,7 @@ Top-level keys:
 | `port` | `7403` | The HTTP port. On a Subtexture machine `pan` in the `[ports]` table of `~/.config/subtexture/config.toml` comes first. |
 | `models` | none | One block per stage, described below. |
 | `backfill_since` | none | An RFC3339 date. Images created before it are never sent to a stage. Without it every image is. |
+| `enrich_priority` | none | Stores (`org/name`) every stage finishes first. While a listed store has an image waiting for a stage, that stage sends nothing for the other stores. Without it every store takes turns. |
 | `log_keep_days` | `30` | Days of model-call log files kept. Older files are removed at start and once a day. `0` is refused. |
 | `trash_keep_days` | `30` | Days a deleted item stays in the trash before `pand` removes it from disk. |
 | `identity` | none | Who says who a caller is. See [Who is calling](#who-is-calling). |
@@ -506,7 +508,7 @@ pan unset '<pan/Image/k7m2p9x4>' rating
 |---|---|---|
 | `rating` | whole number 0 to 5 | star rating |
 | `isPicked` | `true` or `false` | a pick |
-| `isRejected` | `true` or `false` | a reject |
+| `isRejected` | `true` or `false` | a reject. No stage is run on a rejected image; set it back to `false` and the stages pick it up again. |
 
 Setting overwrites: an image has at most one of each. Over HTTP the same
 request is `POST /pan/media/{id}/set` with one JSON object keyed by property

@@ -187,12 +187,27 @@ pub async fn run(d: Arc<Daemon>) {
         }
         let d = d.clone();
         loops.spawn(async move {
+            // The stores listed in `enrich_priority` go first, and while one
+            // of them still has an image waiting for this stage the others
+            // get no turn.
+            let (first, rest): (Vec<_>, Vec<_>) =
+                d.stores.iter().cloned().partition(|s| d.cfg.is_priority(&s.entry.id));
+            let ep = d.cfg.models.get(stage).cloned().expect("enabled above");
+            let link = link_for(stage).expect("every stage has a link");
             loop {
                 let mut did = 0usize;
-                for store in d.stores.clone() {
+                for store in &first {
                     match run_stage(d.clone(), store.clone(), stage).await {
                         Ok(n) => did += n,
                         Err(e) => tracing::error!(store = %store.entry.id, stage, "stage pass failed: {e:#}"),
+                    }
+                }
+                if first.is_empty() || !any_waiting(&d, &first, stage, &ep, link).await {
+                    for store in &rest {
+                        match run_stage(d.clone(), store.clone(), stage).await {
+                            Ok(n) => did += n,
+                            Err(e) => tracing::error!(store = %store.entry.id, stage, "stage pass failed: {e:#}"),
+                        }
                     }
                 }
                 if did == 0 {
@@ -365,6 +380,10 @@ pub const PASS_INTERVAL: Duration = Duration::from_secs(5);
 /// How often an adaptive stage topping up one store's line checks whether
 /// another store is waiting for a turn.
 pub const REFILL_FOR: Duration = Duration::from_secs(600);
+/// How often an adaptive stage working a store not in `enrich_priority`
+/// checks whether a listed store has an image waiting, and if so lets its
+/// line run out so the listed store is served next.
+pub const PRIORITY_LOOK: Duration = Duration::from_secs(30);
 
 /// How often the index files that are due are written, and how often each
 /// index's journal is handed to the disk for keeping. A new vector is in
@@ -452,6 +471,14 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     // work done, so a pass where every call fails lets the loop rest.
     let mut recorded = 0usize;
     let mut started = Instant::now();
+    let mut looked = Instant::now();
+    let priority = d.cfg.is_priority(&store.entry.id);
+    let listed: Vec<Arc<StoreHandle>> = d
+        .stores
+        .iter()
+        .filter(|o| o.entry.id != store.entry.id && d.cfg.is_priority(&o.entry.id))
+        .cloned()
+        .collect();
     let mut stopped = false;
     let gate = crate::locked(&d.gates)
         .entry(stage.to_string())
@@ -499,15 +526,22 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         // for this stage it stops topping up and lets the line run out, which
         // gives that store its turn. Letting the line run out leaves slots
         // empty while the slowest call ends, so it is done only then.
-        if ep.adaptive && !stopped && started.elapsed() >= REFILL_FOR {
-            let mut waiting = false;
-            for other in d.stores.iter().filter(|o| o.entry.id != store.entry.id) {
-                match next_work(&d, other, stage, &ep, link, &flying, 1).await {
-                    Ok(w) => waiting |= !w.is_empty(),
-                    Err(e) => tracing::error!(store = %other.entry.id, stage, "pending list: {e:#}"),
-                }
+        // A store in `enrich_priority` gives its turn only to another
+        // listed store; an unlisted one also looks every `PRIORITY_LOOK`
+        // for a listed store with work, and gives it the turn at once.
+        if ep.adaptive && !stopped && !priority && !listed.is_empty() && looked.elapsed() >= PRIORITY_LOOK {
+            looked = Instant::now();
+            if any_waiting(&d, &listed, stage, &ep, link).await {
+                stopped = true;
             }
-            if waiting {
+        }
+        if ep.adaptive && !stopped && started.elapsed() >= REFILL_FOR {
+            let others: Vec<Arc<StoreHandle>> = if priority {
+                listed.clone()
+            } else {
+                d.stores.iter().filter(|o| o.entry.id != store.entry.id).cloned().collect()
+            };
+            if any_waiting(&d, &others, stage, &ep, link).await {
                 stopped = true;
             } else {
                 started = Instant::now();
@@ -660,6 +694,26 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
         }
     }
     Ok(recorded)
+}
+
+/// Whether any of `stores` has an image waiting for `stage` now: not
+/// held after a failure, and with whatever the stage waits for in place.
+async fn any_waiting(
+    d: &Arc<Daemon>,
+    stores: &[Arc<StoreHandle>],
+    stage: &'static str,
+    ep: &super::config::ModelEndpoint,
+    link: &'static str,
+) -> bool {
+    let none = std::collections::HashSet::new();
+    for s in stores {
+        match next_work(d, s, stage, ep, link, &none, 1).await {
+            Ok(w) if !w.is_empty() => return true,
+            Ok(_) => {}
+            Err(e) => tracing::error!(store = %s.entry.id, stage, "pending list: {e:#}"),
+        }
+    }
+    false
 }
 
 /// Up to `want` pending images for one stage of one store, newest first,
