@@ -98,6 +98,10 @@ pub struct ModelEndpoint {
     /// stage sends one, saves its answer, and sends the next.
     #[serde(default)]
     pub adaptive: bool,
+    /// The fewest requests kept open at `url`: the count starts here and,
+    /// with `adaptive`, never measures its way below it. Without
+    /// `adaptive`, exactly this many stay open. Absent = 1.
+    pub min_open: Option<usize>,
     /// `Authorization` header value for `url` (e.g. `Bearer …`), when the
     /// endpoint wants one. Absent =
     /// no header.

@@ -482,7 +482,7 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
     let mut stopped = false;
     let gate = crate::locked(&d.gates)
         .entry(stage.to_string())
-        .or_insert_with(|| Arc::new(super::flow::Gate::new(stage, ep.adaptive)))
+        .or_insert_with(|| Arc::new(super::flow::Gate::new(stage, ep.adaptive, ep.min_open.unwrap_or(1))))
         .clone();
     let mut set = tokio::task::JoinSet::new();
     let send = |set: &mut tokio::task::JoinSet<_>, item: PendingItem| {
