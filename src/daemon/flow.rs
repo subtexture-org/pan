@@ -10,8 +10,11 @@
 //! keeps that when nothing is lost, so the count falls when servers leave.
 //! A server that answers "busy" (429, 503) takes one request off at once.
 //!
-//! No number is configured and nothing is asked of the server beyond its
-//! ordinary answers.
+//! Nothing is asked of the server beyond its ordinary answers. The one
+//! number a stage may set is `min_open`: the count starts there and never
+//! goes below it. It is for an address whose servers answer at very
+//! different speeds, where one slow answer can hide what a fast server
+//! behind the same address could take.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -58,6 +61,9 @@ enum Phase {
 #[derive(Debug)]
 pub struct Flow {
     adaptive: bool,
+    /// The fewest requests kept open: where the count starts, and the
+    /// lowest it goes (`min_open`, at least 1).
+    floor: usize,
     /// The limit last shown to be worth having, and its answers per second.
     settled: usize,
     settled_rate: f64,
@@ -96,9 +102,15 @@ pub struct Flow {
 
 impl Flow {
     pub fn new(adaptive: bool) -> Self {
+        Self::with_floor(adaptive, 1)
+    }
+
+    pub fn with_floor(adaptive: bool, floor: usize) -> Self {
+        let floor = floor.max(1);
         Flow {
             adaptive,
-            settled: 1,
+            floor,
+            settled: floor,
             settled_rate: 0.0,
             first_rate: 0.0,
             ups_failed: 0,
@@ -107,7 +119,7 @@ impl Flow {
             grew: false,
             paid_in_a_row: 0,
             phase: Phase::Hold(1),
-            limit: 1,
+            limit: floor,
             open: 0,
             skip: 0,
             counted: 0,
@@ -144,7 +156,7 @@ impl Flow {
     }
 
     fn set_limit(&mut self, limit: usize, now: Instant) {
-        self.limit = limit.max(1);
+        self.limit = limit.max(self.floor);
         self.skip = self.limit;
         self.counted = 0;
         self.full_time = Duration::ZERO;
@@ -215,7 +227,7 @@ impl Flow {
             self.mark(now);
             return;
         }
-        self.settled = self.limit.saturating_sub(1).max(1);
+        self.settled = self.limit.saturating_sub(1).max(self.floor);
         self.settled_rate = 0.0;
         self.first_rate = 0.0;
         self.ups_failed = 0;
@@ -285,7 +297,7 @@ impl Flow {
                 self.ups_failed += 1;
                 let fallen = self.settled_rate < self.first_rate * FALLEN;
                 let grew = std::mem::take(&mut self.grew);
-                if self.settled > 1 && (fallen || grew || self.ups_failed >= DOWN_EVERY) {
+                if self.settled > self.floor && (fallen || grew || self.ups_failed >= DOWN_EVERY) {
                     self.ups_failed = 0;
                     self.phase = Phase::Down;
                     self.set_limit(self.settled - 1, now);
@@ -302,7 +314,7 @@ impl Flow {
                     self.settled -= 1;
                     self.settled_rate = rate;
                     self.first_rate = rate;
-                    if self.settled > 1 {
+                    if self.settled > self.floor {
                         self.set_limit(self.settled - 1, now);
                     } else {
                         self.phase = Phase::Hold(HOLD_WINDOWS);
@@ -328,10 +340,10 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn new(stage: &str, adaptive: bool) -> Self {
+    pub fn new(stage: &str, adaptive: bool, min_open: usize) -> Self {
         Gate {
             stage: stage.to_string(),
-            flow: Mutex::new(Flow::new(adaptive)),
+            flow: Mutex::new(Flow::with_floor(adaptive, min_open)),
             changed: tokio::sync::Notify::new(),
         }
     }
@@ -518,5 +530,27 @@ mod tests {
     fn a_stage_that_is_not_adaptive_stays_at_one() {
         let mut sim = Sim::new(false);
         assert_eq!(sim.run(4, 10, 200), 1);
+    }
+    /// `min_open`: the count starts there, and neither one server nor a
+    /// busy answer takes it lower. More servers still raise it.
+    #[test]
+    fn min_open_is_where_the_count_starts_and_its_floor() {
+        let mut sim = Sim::new(true);
+        sim.f = Flow::with_floor(true, 4);
+        assert_eq!(sim.f.limit(), 4);
+        sim.run(1, 60, 300);
+        assert!(sim.f.limit() >= 4 && sim.f.settled >= 4, "fell to {}", sim.f.limit());
+        while sim.f.try_open(sim.t) {}
+        sim.f.busy(sim.t);
+        assert_eq!(sim.f.limit(), 4, "busy went below the floor");
+        sim.run(8, 10, 600);
+        assert!(sim.f.settled > 4, "eight servers did not raise it, settled {}", sim.f.settled);
+    }
+
+    #[test]
+    fn a_stage_that_is_not_adaptive_keeps_min_open() {
+        let mut sim = Sim::new(false);
+        sim.f = Flow::with_floor(false, 3);
+        assert_eq!(sim.run(8, 10, 200), 3);
     }
 }

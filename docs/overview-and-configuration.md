@@ -389,6 +389,7 @@ Keys in a stage block:
 | `enabled` | all | `false` keeps the stage declared but never run. Default `true`. Turning it back on picks up every image that has no record from this model. |
 | `auth` | stages that call a server | The value of the `Authorization` header sent with each request, for example `Bearer abc123`. Absent: no header. |
 | `adaptive` | stages that call a server | How many requests are open at once. Default `false`. See [How requests are sent](#how-requests-are-sent). |
+| `min_open` | stages that call a server | The fewest requests kept open. With `adaptive` the count starts here and never goes lower; without it, exactly this many stay open. Use it when servers behind one address answer at very different speeds. Default 1. |
 | `prompt` | `caption` | The name of a file in `~/.config/pan/prompts/`. Required for the caption stage. |
 | `extra_body` | `caption` | A mapping merged as written into the top level of the chat-completions request. Use it for provider settings such as `max_tokens` or `chat_template_kwargs`. |
 | `always` | `segment` | Nouns asked for on every image, added to the ones the caption listed. `always: person, face` and `always: [person, face]` mean the same. |
