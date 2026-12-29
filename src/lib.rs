@@ -1777,6 +1777,8 @@ pub struct Pan {
     /// The ladder's work list, built from the graph when first asked and
     /// kept current by every write (issue #71). None until first use.
     work: Mutex<Option<work::WorkIndex>>,
+    /// Leave `pan:isPicked true` images out of the work list, as rejects are.
+    skip_picked: std::sync::atomic::AtomicBool,
     /// Bumped by every write to this store; the ready-mark pass runs only
     /// when it moved (issue #71).
     changes: std::sync::atomic::AtomicU64,
@@ -1878,6 +1880,7 @@ impl Pan {
             store,
             indexes: Mutex::new(HashMap::new()),
             work: Mutex::new(None),
+            skip_picked: std::sync::atomic::AtomicBool::new(false),
             changes: std::sync::atomic::AtomicU64::new(0),
             pending_touch: Mutex::new(std::collections::BTreeMap::new()),
             touch_seq: std::sync::atomic::AtomicU64::new(0),
@@ -2654,7 +2657,16 @@ impl Pan {
             );
             *guard = Some(built);
         }
-        Ok(f(guard.as_ref().expect("built above")))
+        let w = guard.as_mut().expect("built above");
+        w.skip_picked = self.skip_picked.load(std::sync::atomic::Ordering::Relaxed);
+        Ok(f(w))
+    }
+
+    /// Whether stages are handed images marked `pan:isPicked true`. Off by
+    /// default; pand turns it on from `enrich_skip_picked`. Turning it off
+    /// again makes those images pending at once.
+    pub fn set_skip_picked(&self, on: bool) {
+        self.skip_picked.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn build_work_index(&self) -> Result<work::WorkIndex> {
@@ -2721,10 +2733,13 @@ impl Pan {
         for s in rows("SELECT ?s WHERE { ?s pan:isRejected ?r . FILTER(STR(?r) = \"true\") }")? {
             w.set_rejected(&get(&s, "s"), true);
         }
+        for s in rows("SELECT ?s WHERE { ?s pan:isPicked ?r . FILTER(STR(?r) = \"true\") }")? {
+            w.set_picked(&get(&s, "s"), true);
+        }
         Ok(w)
     }
 
-    /// Re-read the two gate facts and the rejected mark for one image from
+    /// Re-read the two gate facts and the reject and pick marks for one image from
     /// the graph, after a write that may have set or removed them by hand.
     fn refresh_needs(&self, id: &str) {
         let Ok(Some(subject)) = self.subject_for(id) else {
@@ -2742,20 +2757,23 @@ impl Pan {
                 .is_some()
         };
         let (scene, long) = (has("sceneObjects"), has("longCaption"));
-        let rejected = self
-            .store
-            .quads_for_pattern(
-                Some((&subject).into()),
-                Some(pan_iri("isRejected").as_ref()),
-                None,
-                Some(self.addr.graph().as_ref()),
-            )
-            .filter_map(|q| q.ok())
-            .any(|q| matches!(&q.object, oxigraph::model::Term::Literal(l) if l.value() == "true"));
+        let is_true = |local: &str| -> bool {
+            self.store
+                .quads_for_pattern(
+                    Some((&subject).into()),
+                    Some(pan_iri(local).as_ref()),
+                    None,
+                    Some(self.addr.graph().as_ref()),
+                )
+                .filter_map(|q| q.ok())
+                .any(|q| matches!(&q.object, oxigraph::model::Term::Literal(l) if l.value() == "true"))
+        };
+        let (rejected, picked) = (is_true("isRejected"), is_true("isPicked"));
         self.changed();
         if let Some(w) = locked(&self.work).as_mut() {
             w.set_needs(subject.as_str(), scene, long);
             w.set_rejected(subject.as_str(), rejected);
+            w.set_picked(subject.as_str(), picked);
         }
     }
 

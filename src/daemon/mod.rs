@@ -128,6 +128,7 @@ impl Daemon {
             let media_root = cfg.media_root_for(&e.id);
             let pan = Pan::open_with(&e.root, &e.name, media_root.as_deref())
                 .with_context(|| format!("open store {} at {}", e.id, e.root.display()))?;
+            pan.set_skip_picked(cfg.enrich_skip_picked);
             // The Instance is whatever pand is running over: every store it
             // opens carries this daemon's pan:Instance node (issue #28).
             pan.declare_instance(&instance, &e.id)
