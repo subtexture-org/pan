@@ -337,6 +337,10 @@ pub struct PreferOpts {
 #[derive(Serialize, ToSchema)]
 pub struct SearchResponse {
     pub hits: Vec<Hit>,
+    /// The index searched, named by its model: the one asked for, or the
+    /// default. With `kind: any`, the image index (the video index is
+    /// searched beside it).
+    pub index: String,
 }
 
 /// One face near the asked-for face.
@@ -2137,6 +2141,7 @@ async fn search(
         };
         embed_text(&d, &store, body.text.as_deref().unwrap_or(""), named).await?
     };
+    let searched = indexes[0].clone();
     let where_clause = body.r#where;
     let s = store.clone();
     let hits = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<(String, String, Hit)>> {
@@ -2184,7 +2189,7 @@ async fn search(
     .map_err(map_err)?;
 
     if rerank_ep.is_none() && body.prefer.is_none() {
-        return Ok(Json(SearchResponse { hits: hits.into_iter().map(|(_, _, h)| h).collect() }));
+        return Ok(Json(SearchResponse { hits: hits.into_iter().map(|(_, _, h)| h).collect(), index: searched }));
     }
     let mut hits = hits;
     let n = hits.len();
@@ -2274,7 +2279,7 @@ async fn search(
     let mut hits: Vec<Hit> = hits.into_iter().map(|(_, _, h)| h).collect();
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
     hits.truncate(k);
-    Ok(Json(SearchResponse { hits }))
+    Ok(Json(SearchResponse { hits, index: searched }))
 }
 
 /// Which face index to search when the caller names none: the configured

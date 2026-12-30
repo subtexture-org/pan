@@ -901,8 +901,9 @@ Other fields:
 - `store`: the store to search. Default: the store holding `like`, else the
   default store.
 
-The answer is `{"hits": [{"id": "<pan/Image/x>", "score": 0.93}]}`, the
-score being cosine similarity. Only images that already have a vector can be
+The answer is `{"hits": [{"id": "<pan/Image/x>", "score": 0.93}], "index":
+"qwen3-vl-embedding-8b"}`, the score being cosine similarity and `index` the
+index searched (with `kind: any`, the image index). Only images that already have a vector can be
 hits. A search by text fails with 503 while the embed endpoint is down,
 since the vector has to come from the same model as the index. A search by
 text in another index uses the model that built that index; an index whose
