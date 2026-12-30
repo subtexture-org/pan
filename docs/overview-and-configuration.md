@@ -392,6 +392,7 @@ Keys in a stage block:
 | `auth` | stages that call a server | The value of the `Authorization` header sent with each request, for example `Bearer abc123`. Absent: no header. |
 | `adaptive` | stages that call a server | How many requests are open at once. Default `false`. See [How requests are sent](#how-requests-are-sent). |
 | `min_open` | stages that call a server | The fewest requests kept open. With `adaptive` the count starts here and never goes lower; without it, exactly this many stay open. Use it when servers behind one address answer at very different speeds. Default 1. |
+| `redo_before` | `embed`, `embed-8b` | An instant with its offset (`2026-01-31T08:00:00-08:00`). Every vector this stage made before it is made again, newest image first, and the new vector replaces the old one. The old vector stays, and stays searchable, until then. Use it when what the embedding is made from changes. Absent: nothing is made again. |
 | `prompt` | `caption` | The name of a file in `~/.config/pan/prompts/`. Required for the caption stage. |
 | `extra_body` | `caption` | A mapping merged as written into the top level of the chat-completions request. Use it for provider settings such as `max_tokens` or `chat_template_kwargs`. |
 | `always` | `segment` | Nouns asked for on every image, added to the ones the caption listed. `always: person, face` and `always: [person, face]` mean the same. |

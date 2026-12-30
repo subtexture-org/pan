@@ -102,6 +102,13 @@ pub struct ModelEndpoint {
     /// with `adaptive`, never measures its way below it. Without
     /// `adaptive`, exactly this many stay open. Absent = 1.
     pub min_open: Option<usize>,
+    /// Make this stage's vector again for every image whose vector was made
+    /// before this instant (RFC 3339, with its offset), newest image first.
+    /// The old vector stays, and stays searchable, until the new one
+    /// replaces it. For the embedding stages (`embed`, `embed-8b`) only,
+    /// whose input changed: what a vector was made from is not recorded on
+    /// it, only when. Absent = nothing is made again.
+    pub redo_before: Option<String>,
     /// `Authorization` header value for `url` (e.g. `Bearer …`), when the
     /// endpoint wants one. Absent =
     /// no header.
@@ -582,6 +589,21 @@ impl DaemonConfig {
                     ));
                 }
             }
+            if let Some(t) = &m.redo_before {
+                if !matches!(stage.as_str(), "embed" | "embed-8b") {
+                    return Err(anyhow!(
+                        "{}: `redo_before:` is for the `embed:` and `embed-8b:` stages only; take it out of `{stage}:`",
+                        path.display()
+                    ));
+                }
+                let at = chrono::DateTime::parse_from_rfc3339(t).map_err(|e| {
+                    anyhow!(
+                        "{}: `{stage}:` has redo_before: {t:?}, which is not an RFC 3339 instant with its offset ({e}); for example 2026-01-31T08:00:00-08:00",
+                        path.display()
+                    )
+                })?;
+                m.redo_before = Some(at.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            }
             // A captioning stage without a prompt is a config that cannot
             // work, and pand says so at start rather than failing one image
             // at a time. No default is substituted.
@@ -737,6 +759,28 @@ mod tests {
         let (a, b) = (DaemonConfig::load_from(&yml).unwrap(), DaemonConfig::load_from(&toml).unwrap());
         assert_eq!(a.models, b.models);
         assert_eq!((a.stores, a.default, a.port), (b.stores, b.default, b.port));
+    }
+
+    /// `redo_before` is read as an instant and kept in UTC; anywhere but the
+    /// embedding stages, or not an instant, it stops the start.
+    #[test]
+    fn redo_before_is_an_instant_on_an_embedding_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.yml");
+        let with = |stage: &str, model: &str, t: &str| {
+            std::fs::write(
+                &p,
+                format!("models:\n  {stage}:\n    url: http://127.0.0.1:1/x\n    model: {model}\n    redo_before: \"{t}\"\n"),
+            )
+            .unwrap();
+            DaemonConfig::load_from(&p)
+        };
+        let cfg = with("embed", "qwen3-vl-embedding-2b", "2026-01-31T07:46:00-08:00").unwrap();
+        assert_eq!(cfg.models["embed"].redo_before.as_deref(), Some("2026-01-31T15:46:00Z"));
+        let why = format!("{:#}", with("embed", "qwen3-vl-embedding-2b", "2026-01-31").unwrap_err());
+        assert!(why.contains("RFC 3339"), "{why}");
+        let why = format!("{:#}", with("siglip2", "google/siglip2-so400m-patch14-384", "2026-01-31T07:46:00Z").unwrap_err());
+        assert!(why.contains("embed"), "{why}");
     }
 
     /// A mistyped key in a TOML file stops the start, as in YAML.

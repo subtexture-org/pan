@@ -120,6 +120,15 @@ impl Daemon {
             base_url: cfg.base_url(),
             listen_port: cfg.port,
         };
+        // Each stage's `redo_before`, as (reference, model, instant).
+        let redo: Vec<(String, String, String)> = cfg
+            .models
+            .iter()
+            .filter_map(|(stage, m)| {
+                let t = m.redo_before.clone()?;
+                Some((stages::link_for(stage)?.to_string(), m.label(), t))
+            })
+            .collect();
         let mut stores = Vec::with_capacity(entries.len());
         for e in entries {
             if e.is_repo {
@@ -129,6 +138,8 @@ impl Daemon {
             let pan = Pan::open_with(&e.root, &e.name, media_root.as_deref())
                 .with_context(|| format!("open store {} at {}", e.id, e.root.display()))?;
             pan.set_skip_picked(cfg.enrich_skip_picked);
+            pan.set_redo_before(redo.clone())
+                .with_context(|| format!("redo_before in store {}", e.id))?;
             // The Instance is whatever pand is running over: every store it
             // opens carries this daemon's pan:Instance node (issue #28).
             pan.declare_instance(&instance, &e.id)

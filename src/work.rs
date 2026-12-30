@@ -86,6 +86,10 @@ pub struct WorkIndex {
     /// the embedding needs the long caption.
     has_scene_objects: HashSet<String>,
     has_long_caption: HashSet<String>,
+    /// (reference predicate, model) → images whose record is older than the
+    /// stage's `redo_before`: due again, though the old record stays until
+    /// the new one replaces it.
+    stale: HashMap<(String, String), HashSet<String>>,
     /// Images marked `pan:isRejected true`. No stage is handed one: a
     /// rejected image is on its way out, and a model call on it is paid
     /// for nothing.
@@ -154,10 +158,29 @@ impl WorkIndex {
     }
 
     pub fn mark_done(&mut self, ref_local: &str, model: &str, iri: &str) {
-        self.done
-            .entry((ref_local.to_string(), model.to_string()))
-            .or_default()
-            .insert(iri.to_string());
+        let key = (ref_local.to_string(), model.to_string());
+        if let Some(set) = self.stale.get_mut(&key) {
+            set.remove(iri);
+        }
+        self.done.entry(key).or_default().insert(iri.to_string());
+    }
+
+    /// An image's record from this model is out of date: the stage is handed
+    /// the image again. The record itself stays until the new one replaces
+    /// it ([`Self::is_stale`] tells the stage to replace, not add).
+    pub fn mark_stale(&mut self, ref_local: &str, model: &str, iri: &str) {
+        let key = (ref_local.to_string(), model.to_string());
+        if let Some(set) = self.done.get_mut(&key) {
+            set.remove(iri);
+        }
+        self.stale.entry(key).or_default().insert(iri.to_string());
+    }
+
+    /// Whether the image's record from this model is out of date.
+    pub fn is_stale(&self, ref_local: &str, model: &str, iri: &str) -> bool {
+        self.stale
+            .get(&(ref_local.to_string(), model.to_string()))
+            .is_some_and(|s| s.contains(iri))
     }
 
     /// Forget one stage's result for an image, so the stage runs it again;
@@ -210,7 +233,7 @@ impl WorkIndex {
             return;
         }
         self.images.retain(|r| r.iri != iri);
-        for s in self.done.values_mut() {
+        for s in self.done.values_mut().chain(self.stale.values_mut()) {
             s.remove(iri);
         }
         self.complete.remove(iri);

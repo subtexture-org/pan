@@ -1779,6 +1779,9 @@ pub struct Pan {
     work: Mutex<Option<work::WorkIndex>>,
     /// Leave `pan:isPicked true` images out of the work list, as rejects are.
     skip_picked: std::sync::atomic::AtomicBool,
+    /// (reference predicate, model, instant): a record from that model
+    /// produced before the instant is made again (`redo_before`).
+    redo_before: Mutex<Vec<(String, String, String)>>,
     /// Bumped by every write to this store; the ready-mark pass runs only
     /// when it moved (issue #71).
     changes: std::sync::atomic::AtomicU64,
@@ -1881,6 +1884,7 @@ impl Pan {
             indexes: Mutex::new(HashMap::new()),
             work: Mutex::new(None),
             skip_picked: std::sync::atomic::AtomicBool::new(false),
+            redo_before: Mutex::new(Vec::new()),
             changes: std::sync::atomic::AtomicU64::new(0),
             pending_touch: Mutex::new(std::collections::BTreeMap::new()),
             touch_seq: std::sync::atomic::AtomicU64::new(0),
@@ -2669,6 +2673,54 @@ impl Pan {
         self.skip_picked.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Records to make again: for each (reference predicate, model,
+    /// RFC 3339 instant), an image whose record from that model was produced
+    /// before the instant is handed to the stage again, and the new record
+    /// replaces the old one when it is written. Until then the old one stays
+    /// (a vector stays searchable). pand sets this from each model's
+    /// `redo_before`.
+    pub fn set_redo_before(&self, list: Vec<(String, String, String)>) -> Result<()> {
+        *locked(&self.redo_before) = list.clone();
+        let mut guard = locked(&self.work);
+        if let Some(w) = guard.as_mut() {
+            for (r, m, t) in &list {
+                for iri in self.produced_before(r, m, t)? {
+                    w.mark_stale(r, m, &iri);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this image's record from `model` is out of date and is to be
+    /// replaced, not added to, when the stage writes.
+    pub fn redo_due(&self, ref_local: &str, model: &str, id: &str) -> Result<bool> {
+        let Some(subject) = self.subject_for(id)? else {
+            return Ok(false);
+        };
+        self.with_work(|w| w.is_stale(ref_local, model, subject.as_str()))
+    }
+
+    /// The images with a `ref_local` record from `model` produced before
+    /// `before`.
+    fn produced_before(&self, ref_local: &str, model: &str, before: &str) -> Result<Vec<String>> {
+        let q = format!(
+            "SELECT DISTINCT ?s WHERE {{ ?s pan:{ref_local} ?e . ?e pan:enrichmentModel {m} ; pan:producedDate ?d . \
+             FILTER(?d < {t}^^<http://www.w3.org/2001/XMLSchema#dateTime>) }}",
+            m = serde_json::to_string(model)?,
+            t = serde_json::to_string(before)?,
+        );
+        let mut out = Vec::new();
+        if let QueryResults::Solutions(sols) = self.query(&q)? {
+            for s in sols {
+                if let Some(t) = s?.get("s") {
+                    out.push(term_str(t));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn build_work_index(&self) -> Result<work::WorkIndex> {
         let mut w = work::WorkIndex::default();
         let rows = |q: &str| -> Result<Vec<QuerySolution>> {
@@ -2712,6 +2764,11 @@ impl Pan {
         }
         for s in rows("SELECT ?s WHERE { ?s pan:enrichmentCompleteDate ?r }")? {
             w.mark_complete(&get(&s, "s"));
+        }
+        for (r, m, t) in locked(&self.redo_before).clone() {
+            for iri in self.produced_before(&r, &m, &t)? {
+                w.mark_stale(&r, &m, &iri);
+            }
         }
         let scene: HashSet<String> = rows("SELECT DISTINCT ?s WHERE { ?s pan:sceneObjects ?o }")?
             .iter()

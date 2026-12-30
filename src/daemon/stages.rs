@@ -813,6 +813,12 @@ async fn run_one(
                 same_model(&r.extra, &model)?;
             }
             tokio::task::spawn_blocking(move || -> Result<()> {
+                // A vector made before the stage's `redo_before` is replaced,
+                // not added to: the old one goes only now that the new one
+                // is in hand, so the image stays searchable until then.
+                if s.pan.redo_due("vectorData", &model, &id)? {
+                    s.pan.forget_enrichment_of(&id, "vectorData", Some(&model))?;
+                }
                 // One index per embedding model: the model name IS the index
                 // name, so a second embedder never lands in the first one's
                 // space and search defaults to whatever pand embeds with.
