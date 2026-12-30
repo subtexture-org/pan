@@ -436,10 +436,10 @@ When a call fails:
 
 | What happened | What `pand` does |
 |---|---|
-| The server cannot be reached, the call times out, or it answers `429` or `503` without `adaptive`, or any other `5xx` | The whole stage waits five seconds, then twice as long each time this repeats, up to five minutes. A `Retry-After` header can make the wait longer, never shorter. An answer for an image (recorded, or a `4xx`) starts the count again. The image is asked again. |
+| `pand` cannot connect to the server, or it answers `429` or `503` without `adaptive`, or any other `5xx` | The whole stage waits five seconds, then twice as long each time this repeats, up to five minutes. A `Retry-After` header can make the wait longer, never shorter. An answer for an image (recorded, or a `4xx`) starts the count again. The image is asked again. |
 | `402` | The provider account is out of credit. The whole stage waits ten minutes. |
 | The answer names a different model than the config (`dino`, `embed-8b`, `siglip2`, `iqa`, `face-affect`) | Nothing is written. The whole stage waits ten minutes. |
-| An unreadable answer | The image waits ten minutes and is asked again. |
+| The call connects and is then cut off or runs out of time, or the answer is unreadable | That image waits ten minutes and is asked again. The stage's other calls go on. |
 | `422` or another `4xx` | The same: the image waits ten minutes and is asked again. The log marks it `terminal`. |
 
 Nothing is given up for good. A fixed config or a repaired server clears
@@ -459,8 +459,8 @@ said: no image bytes, no answer text.
 - `request_bytes` is the payload (image plus text or JSON body), not the
   wire size.
 - `outcome` is one of `recorded` (the answer was written), `busy` (an
-  adaptive stage was told `429` or `503`), `unreachable` (the server could
-  not be reached), `quota` (`402`), `wrong-model` (the answer named another
+  adaptive stage was told `429` or `503`), `unreachable` (`pand` could not
+  connect to the server), `quota` (`402`), `wrong-model` (the answer named another
   model), `transient` (any other failure that is retried) and `terminal`
   (the server refused the request itself).
 - `finish_reason`, `prompt_tokens` and `completion_tokens` come from a

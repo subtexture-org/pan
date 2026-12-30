@@ -23,6 +23,22 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(900);
 /// Marks a refusal of pand itself (401, 403), so the stage holds.
 pub const CALLER_REFUSED: &str = "caller refused";
 
+/// Marks a call that never reached the server: the connection itself could
+/// not be made. Only this means the server is down. A call that connected
+/// and then failed (cut off mid-upload, or out of time) is about that one
+/// call, and the stage's other calls go on.
+pub const CANNOT_CONNECT: &str = "cannot connect";
+
+/// The message for a request that got no answer, marked when it never
+/// connected.
+fn no_answer(url: &str, e: &reqwest::Error) -> String {
+    if e.is_connect() {
+        format!("{url}: {CANNOT_CONNECT}: {e}")
+    } else {
+        format!("{url}: {e}")
+    }
+}
+
 #[derive(Debug)]
 pub enum CallError {
     /// Retry later: the server is down, full, or timed out.
@@ -199,7 +215,7 @@ impl ModelClient {
                 response_bytes: 0,
                 ..Default::default()
             });
-            CallError::Transient(format!("{url}: {e}"))
+            CallError::Transient(no_answer(url, &e))
         })?;
         let r = self.finish(url, resp, start, request_bytes, meter).await;
         self.note_refusal(sent.as_ref().map(|t| t.as_deref()), &r);
@@ -229,7 +245,7 @@ impl ModelClient {
                 response_bytes: 0,
                 ..Default::default()
             });
-            CallError::Transient(format!("{url}: {e}"))
+            CallError::Transient(no_answer(url, &e))
         })?;
         let r = self.finish(url, resp, start, request_bytes, meter).await;
         self.note_refusal(sent.as_ref().map(|t| t.as_deref()), &r);

@@ -629,12 +629,12 @@ async fn run_stage(d: Arc<Daemon>, store: Arc<StoreHandle>, stage: &'static str)
                 if terminal {
                     crate::locked(&d.stage_strikes).remove(stage);
                 }
-                // Failed before reaching the model: the SERVER is down, not the
-                // image. Hold the address and drop the rest of this batch.
-                let unreachable = !terminal
-                    && (msg.contains("error sending request")
-                        || msg.contains("connection")
-                        || msg.contains("timed out"));
+                // Could not connect at all: the SERVER is down, not the
+                // image. Hold the address and drop the rest of this batch. A
+                // call that connected and was then cut off or ran out of
+                // time fails only itself: a large upload over a slow link
+                // does that while the server serves every other call.
+                let unreachable = !terminal && msg.contains(super::client::CANNOT_CONNECT);
                 // The server answered, but cannot serve: 5xx, or 429 on a
                 // stage that does not pace itself. The next image would get
                 // the same answer, so the stage holds as if the server were
