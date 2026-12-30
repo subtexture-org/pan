@@ -895,7 +895,9 @@ Other fields:
   Without `where` there is no graph pass.
 - `k`: how many hits, default 10.
 - `index`: the vector index to search, named by its model. Default: the
-  configured embed model.
+  `embed` model while that stage is on, else the `embed-8b` model. With
+  the 8B as the default, `kind: any` is refused: the video index is in the
+  2B's space, so search `kind: image` and `kind: video` separately.
 - `store`: the store to search. Default: the store holding `like`, else the
   default store.
 
@@ -965,7 +967,7 @@ means two machines whose clocks disagree neither drop rows nor repeat them.
 ```
 
 `ids` holds at most 10,000 ids, bracket form or bare. `index` defaults to
-the configured embed model and `format` to `f16`. The records come back in
+the search default above and `format` to `f16`. The records come back in
 the order asked, in the same formats as `/embeddings`. An id with no vector
 is left out: `X-Pan-Count` says how many records follow and `X-Pan-Missing`
 how many ids were left out.

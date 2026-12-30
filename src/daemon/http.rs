@@ -1899,13 +1899,29 @@ fn serialize_results(results: crate::QueryResults) -> Result<Response, ApiError>
     }
 }
 
-/// The index a store searches when none is named: the embedding model pand
-/// is configured with (indexes are named by model); the store's own
-/// index_id when no embed stage is configured.
+/// The joint-embedding stage search uses when no index is named: `embed`
+/// while it is on, else `embed-8b` while that is on (per goodlux, the 8B
+/// replaces the 2B once the 2B is switched off); with neither on, the first
+/// of the two that is configured.
+fn default_embed_stage(d: &Daemon) -> Option<&'static str> {
+    default_embed_stage_of(&d.cfg.models)
+}
+
+fn default_embed_stage_of(
+    models: &std::collections::BTreeMap<String, super::config::ModelEndpoint>,
+) -> Option<&'static str> {
+    let pair = [stages::STAGE_EMBED, stages::STAGE_EMBED_8B];
+    pair.into_iter()
+        .find(|s| models.get(*s).is_some_and(|m| m.enabled))
+        .or_else(|| pair.into_iter().find(|s| models.contains_key(*s)))
+}
+
+/// The index a store searches when none is named: the default embedding
+/// stage's model (indexes are named by model); the store's own index_id
+/// when no embed stage is configured.
 fn default_index(d: &Daemon, store: &super::StoreHandle) -> String {
-    d.cfg
-        .models
-        .get(stages::STAGE_EMBED)
+    default_embed_stage(d)
+        .and_then(|s| d.cfg.models.get(s))
         .map(|m| m.label())
         .unwrap_or_else(|| store.pan.cfg.index_id.clone())
 }
@@ -1917,8 +1933,8 @@ const TEXT_STAGES: [&str; 3] = [stages::STAGE_EMBED, stages::STAGE_EMBED_8B, sta
 /// the endpoint whose model built `index`, so the query is in that index's
 /// space. An index no text model built (pixels-only vectors, faces) is
 /// refused, not searched with another model's vector. With no index named
-/// it is the configured embed endpoint. One line in the call log, stage
-/// `search`.
+/// it is the default embedding stage's endpoint ([`default_embed_stage`]).
+/// One line in the call log, stage `search`.
 async fn embed_text(
     d: &Daemon,
     store: &super::StoreHandle,
@@ -1926,7 +1942,7 @@ async fn embed_text(
     index: Option<&str>,
 ) -> Result<Vec<f32>, ApiError> {
     let stage = match index {
-        None => stages::STAGE_EMBED,
+        None => default_embed_stage(d).unwrap_or(stages::STAGE_EMBED),
         Some(ix) => TEXT_STAGES
             .into_iter()
             .find(|s| d.cfg.models.get(*s).map(|m| m.label()).as_deref() == Some(ix))
@@ -2037,6 +2053,17 @@ async fn search(
                 return Err(ApiError::new(
                     StatusCode::BAD_REQUEST,
                     "kind any searches the image and the video index; leave index out".into(),
+                ));
+            }
+            // The video index is in the 2B embedder's space; the image index
+            // can be searched beside it only while that is the default.
+            if default_embed_stage(&d) != Some(stages::STAGE_EMBED) {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "kind any needs the image index in the video index's space, and the default image index is {}; search kind image and kind video separately",
+                        default_index(&d, &store)
+                    ),
                 ));
             }
             vec![default_index(&d, &store), video_index()?]
@@ -3435,6 +3462,34 @@ mod search_rerank_tests {
         for bad in ["", "a\" } DROP", "a b", "x>", "a\\nb"] {
             assert!(!safe_name(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod default_index_tests {
+    use super::*;
+
+    fn models(yml: &str) -> std::collections::BTreeMap<String, super::super::config::ModelEndpoint> {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.yml");
+        std::fs::write(&p, format!("models:\n{yml}")).unwrap();
+        super::super::config::DaemonConfig::load_from(&p).unwrap().models
+    }
+
+    const TWO_B: &str = "  embed:\n    url: http://127.0.0.1:1/e\n    model: qwen3-vl-embedding-2b\n";
+    const EIGHT_B: &str = "  embed-8b:\n    url: http://127.0.0.1:1/e8\n    model: Qwen/Qwen3-VL-Embedding-8B\n";
+
+    #[test]
+    fn search_uses_the_2b_while_it_is_on_and_the_8b_once_it_is_off() {
+        let both = models(&format!("{TWO_B}{EIGHT_B}"));
+        assert_eq!(default_embed_stage_of(&both), Some(stages::STAGE_EMBED));
+        let off = models(&format!("{TWO_B}    enabled: false\n{EIGHT_B}"));
+        assert_eq!(default_embed_stage_of(&off), Some(stages::STAGE_EMBED_8B));
+        let only_8b = models(EIGHT_B);
+        assert_eq!(default_embed_stage_of(&only_8b), Some(stages::STAGE_EMBED_8B));
+        let none_on = models(&format!("{TWO_B}    enabled: false\n{EIGHT_B}    enabled: false\n"));
+        assert_eq!(default_embed_stage_of(&none_on), Some(stages::STAGE_EMBED));
+        assert_eq!(default_embed_stage_of(&models("")), None);
     }
 }
 
